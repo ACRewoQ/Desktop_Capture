@@ -136,7 +136,13 @@ TEST_CASE("recording path uses the folder, the pattern and the container", "[cap
     tm.tm_mday = 23;
     tm.tm_hour = 12;
     const std::time_t t = std::mktime(&tm);
+#ifdef _WIN32
+    CHECK(recordingPath(s, t) == "/rec\\cap_2026_10.mkv");  // Windows joins with a backslash
+    s.directory = "D:\\Videos\\";
+    CHECK(recordingPath(s, t) == "D:\\Videos\\cap_2026_10.mkv");  // one separator
+#else
     CHECK(recordingPath(s, t) == "/rec/cap_2026_10.mkv");
+#endif
 }
 
 namespace {
