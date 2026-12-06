@@ -75,11 +75,15 @@ EngineFollower::EngineFollower(Options options) : options_(std::move(options)) {
 EngineFollower::~EngineFollower() {
     stopRecording(false);
 #ifdef _WIN32
+    // The outputs run on the video thread (they are consumers of a mix), so each one is taken off its mix first and
+    // only then destroyed: VcamOutput's destructor detaches the camera (unmaps the bridge section), and doing that
+    // while the video thread was still writing a frame into it crashed capd on quit (access violation, 2026-12-06).
     auto drop = [](auto& h) {
         if (h.lease && h.consumer) h.lease->removeConsumer(h.consumer);
+        h.consumer = 0;
+        h.out.reset();
         h = {};
     };
-    if (vcam_.out) vcam_.out->detach();
     drop(vcam_);
     drop(monitor_);
     dropLanStreams();
