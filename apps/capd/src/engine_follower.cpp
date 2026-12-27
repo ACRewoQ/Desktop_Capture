@@ -187,8 +187,7 @@ void EngineFollower::followOutputs() {
         h.consumer = h.lease->addFrameConsumer(
             [out](const MixFrame& f) { out->onFrame(f.canvas, *f.device, f.generation, f.qpc); });
     };
-    follow(vcam_, "/video/vcam/mix", "/video/vcam/resolution",
-           [](const std::string& res) { return std::make_unique<VcamOutput>(res); });
+    followVcam(tree);
     follow(monitor_, "/video/monitor/mix", "/video/monitor/display",
            [](const std::string& display) { return std::make_unique<FullscreenOutput>(display, nullptr); });
 
@@ -204,6 +203,54 @@ void EngineFollower::followOutputs() {
     } else reportOutput("monitor", "off", "");
 #endif
 }
+
+#ifdef _WIN32
+// The virtual camera keeps its output (the link to the camera) while a mix is chosen, but holds a lease on the mix
+// only while an app reads the camera, and for a few seconds after (an app that reopens the camera at once does not
+// restart the capture). An idle camera must not keep the screen capture running: the capture loads the GPU and the
+// compositor all the time, and under a game that saturates the GPU the desktop and the mouse pointer stuttered.
+void EngineFollower::followVcam(const proto::ParamTree& tree) {
+    constexpr std::int64_t kLingerMs = 5000;
+    auto& h = vcam_;
+    const int want = static_cast<int>(tree.getAs<std::int64_t>("/video/vcam/mix").value_or(0));
+    const std::string setting = tree.getAs<std::string>("/video/vcam/resolution").value_or("");
+    if (want != h.mix || setting != h.setting) {
+        if (h.lease && h.consumer) h.lease->removeConsumer(h.consumer);
+        h.consumer = 0;
+        h.out.reset();  // the virtual camera goes to its "no signal" picture
+        h.lease.reset();
+        h.failure.clear();
+        h.lastReadMs = kNeverMs;
+        h.mix = want;
+        h.setting = setting;
+    }
+    if (h.mix <= 0 || !h.failure.empty()) return;
+    if (!h.out) {
+        try {
+            h.out = std::make_unique<VcamOutput>(setting);
+        } catch (const std::exception& e) {
+            h.failure = e.what();
+            return;
+        }
+    }
+    const std::int64_t now = nowMs();
+    if (h.out->reading()) h.lastReadMs = now;
+    const bool feed = now - h.lastReadMs < kLingerMs;
+    if (feed && !h.lease) {
+        h.lease = video_->acquire(h.mix);  // null while the mix does not exist: tried again on the next pass
+        if (!h.lease) return;
+        auto* out = h.out.get();
+        h.consumer = h.lease->addFrameConsumer(
+            [out](const MixFrame& f) { out->onFrame(f.canvas, *f.device, f.generation, f.qpc); });
+        std::cout << "vcam: an app reads the camera, mix " << h.mix << " runs for it\n" << std::flush;
+    } else if (!feed && h.lease) {
+        if (h.consumer) h.lease->removeConsumer(h.consumer);
+        h.consumer = 0;
+        h.lease.reset();  // the mix (and the screen capture) stops when no other output uses it
+        std::cout << "vcam: no app reads the camera, mix " << h.mix << " released\n" << std::flush;
+    }
+}
+#endif
 
 void EngineFollower::followLanStreams() {
 #ifdef _WIN32

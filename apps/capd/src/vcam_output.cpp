@@ -6,6 +6,8 @@
 #include "dc/vcam/ids.hpp"
 #include "dc/vcam/sender.hpp"
 
+#include <algorithm>
+
 namespace dc::capd {
 
 VcamOutput::VcamOutput(const std::string& resolution) {
@@ -70,6 +72,7 @@ void VcamOutput::retire() {
         dev_.context->Unmap(p.staging.Get(), 0);
         p.busy = false;
         ++frames_;
+        lastFedQpc_.store(shm::nowQpc());
     }
 }
 
@@ -78,7 +81,12 @@ void VcamOutput::onFrame(ID3D11Texture2D* canvas, const Device& dev, std::uint64
         rebuild(dev);
         generation_ = generation;
         lastSlot_ = -1;
+    } else if (lastFrameQpc_ != 0 && qpc - lastFrameQpc_ > shm::qpcFrequency()) {
+        // The camera was idle in between: copies still in the ring are old pictures, never show them.
+        for (auto& p : ring_) p.busy = false;
     }
+    lastFrameQpc_ = qpc;
+    std::lock_guard lock(senderMutex_);
     retire();
 
     // 30 fps whatever the mix rate: one frame per 1/30 s slot of the QPC clock.
@@ -99,16 +107,54 @@ void VcamOutput::onFrame(ID3D11Texture2D* canvas, const Device& dev, std::uint64
 
     if (qpc >= nextStatusQpc_) {
         nextStatusQpc_ = qpc + shm::qpcFrequency() / 2;
-        const auto st = sender_->status();
-        std::lock_guard lock(statusMutex_);
-        cameraOpen_ = st.consumer;
-        if (!st.error.empty()) state_ = st.error;
-        else state_ = st.consumer ? "active" : "waiting";
+        updateState();
+    }
+}
+
+void VcamOutput::updateState() {
+    const auto st = sender_->status();
+    std::lock_guard lock(statusMutex_);
+    cameraOpen_ = st.consumer;
+    if (!st.error.empty()) state_ = st.error;
+    else state_ = st.consumer ? "active" : "waiting";
+}
+
+bool VcamOutput::reading() {
+    std::lock_guard lock(senderMutex_);
+    const std::int64_t now = shm::nowQpc(), freq = shm::qpcFrequency();
+    // While the mix feeds the camera its frames keep it going; 0.3 s without one means the mix stopped feeding.
+    if (now - lastFedQpc_.load() > freq * 3 / 10 && now >= nextIdleQpc_) {
+        nextIdleQpc_ = now + freq / 5;
+        sendIdleFrame();
+    }
+    updateState();
+    std::lock_guard status(statusMutex_);
+    return cameraOpen_;
+}
+
+// Black, at the camera size (the Windows 11 camera's producer check wants a frame at least every 0.5 s).
+void VcamOutput::sendIdleFrame() {
+    const std::size_t pixels = std::size_t(width_) * std::size_t(height_);
+    if (nv12_) {
+        if (black_.empty()) {
+            black_.assign(pixels * 3 / 2, 128);              // UV: no colour
+            std::fill_n(black_.begin(), pixels, std::uint8_t{16});  // Y: video-range black
+        }
+        sender_->sendNv12(black_.data(), width_, black_.data() + pixels, width_, width_, height_, shm::nowQpc());
+    } else {
+        if (black_.empty()) {
+            black_.assign(pixels * 4, 0);
+            for (std::size_t i = 3; i < black_.size(); i += 4) black_[i] = 255;
+        }
+        sender_->sendBgra(black_.data(), width_ * 4, width_, height_, shm::nowQpc());
     }
 }
 
 void VcamOutput::detach() {
-    sender_->detach();
+    {
+        std::lock_guard lock(senderMutex_);
+        sender_->detach();
+    }
     std::lock_guard lock(statusMutex_);
     cameraOpen_ = false;
     state_ = "waiting";
