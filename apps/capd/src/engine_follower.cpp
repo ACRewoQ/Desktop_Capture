@@ -1,5 +1,6 @@
 #include "engine_follower.hpp"
 
+#include "clock_stamp.hpp"
 #include "settings.hpp"
 
 #include "dc/control/client.hpp"
@@ -94,7 +95,7 @@ EngineFollower::~EngineFollower() {
 bool EngineFollower::ensureConnected() {
     if (client_ && client_->connected()) return true;
     if (client_) {
-        std::cout << "engine connection lost\n" << std::flush;
+        std::cout << clockStamp() << "engine connection lost\n" << std::flush;
         stopRecording(false);  // the engine marks the recording as failed when capd disconnects
         dropLanStreams();      // the engine drops the subscriptions too
         client_.reset();
@@ -114,7 +115,7 @@ bool EngineFollower::ensureConnected() {
     };
     std::string err;
     if (!client->connect(std::chrono::milliseconds(2000), &err)) return false;
-    std::cout << "connected to the engine at " << options_.host << ":" << options_.port << "\n" << std::flush;
+    std::cout << clockStamp() << "connected to the engine at " << options_.host << ":" << options_.port << "\n" << std::flush;
     client_ = std::move(client);
     reportedOutputs_.clear();  // send the output states again
 #ifdef _WIN32
@@ -242,12 +243,12 @@ void EngineFollower::followVcam(const proto::ParamTree& tree) {
         auto* out = h.out.get();
         h.consumer = h.lease->addFrameConsumer(
             [out](const MixFrame& f) { out->onFrame(f.canvas, *f.device, f.generation, f.qpc); });
-        std::cout << "vcam: an app reads the camera, mix " << h.mix << " runs for it\n" << std::flush;
+        std::cout << clockStamp() << "vcam: an app reads the camera, mix " << h.mix << " runs for it\n" << std::flush;
     } else if (!feed && h.lease) {
         if (h.consumer) h.lease->removeConsumer(h.consumer);
         h.consumer = 0;
         h.lease.reset();  // the mix (and the screen capture) stops when no other output uses it
-        std::cout << "vcam: no app reads the camera, mix " << h.mix << " released\n" << std::flush;
+        std::cout << clockStamp() << "vcam: no app reads the camera, mix " << h.mix << " released\n" << std::flush;
     }
 }
 #endif
@@ -297,14 +298,14 @@ void EngineFollower::followLan(LanHost& h, const proto::ParamTree& tree) {
     }
     if (h.socket) h.socket->setDestinations(std::move(to));
     if (viewers != h.viewers) {
-        std::cout << h.output << ": " << viewers << " viewer(s)\n" << std::flush;
+        std::cout << clockStamp() << h.output << ": " << viewers << " viewer(s)\n" << std::flush;
         h.viewers = viewers;
     }
 
     const bool stale = h.out && h.out->stale();
     if (stale) {
         const std::string err = h.out->error();
-        std::cout << h.output << ": " << (err.empty() ? "the GPU was reset, starting a new stream" : "encoder failed: " + err)
+        std::cout << clockStamp() << h.output << ": " << (err.empty() ? "the GPU was reset, starting a new stream" : "encoder failed: " + err)
                   << "\n"
                   << std::flush;
         h.retryMs = nowMs() + (err.empty() ? 500 : 5000);
@@ -322,7 +323,7 @@ void EngineFollower::followLan(LanHost& h, const proto::ParamTree& tree) {
             h.nextLogMs = nowMs() + 30000;
             const auto st = h.out->stats();
             const auto net = h.socket->stats();
-            std::cout << h.output << ": " << st.frames << " frames (" << st.keyframes << " forced key), "
+            std::cout << clockStamp() << h.output << ": " << st.frames << " frames (" << st.keyframes << " forced key), "
                       << st.poolEmpty << " dropped, " << net.datagrams << " datagrams, "
                       << static_cast<double>(net.bytes) / 1e6 << " MB, keyframe requests " << net.keyframeRequests
                       << ", rtt " << net.rttMs << " ms\n"
@@ -341,7 +342,7 @@ void EngineFollower::followLan(LanHost& h, const proto::ParamTree& tree) {
         return;
     }
     for (const auto& line : h.out->log()) std::cout << "  " << line << "\n";
-    std::cout << h.output << ": mix " << config.mix << (config.next ? " (next scene)" : "") << " as " << h.out->description() << " from UDP "
+    std::cout << clockStamp() << h.output << ": mix " << config.mix << (config.next ? " (next scene)" : "") << " as " << h.out->description() << " from UDP "
               << h.socket->localPort() << "\n"
               << std::flush;
     h.nextLogMs = nowMs() + 30000;

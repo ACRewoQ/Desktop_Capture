@@ -13,7 +13,9 @@
          - the probe stops: capd releases the mix within about 6 s and the capture closes
        Skipped when another capd runs: the camera's shared memory is the same for every capd on the PC.
     2. Only with -GpuLoad: dc-gpu-contention measures how regularly DWM composes (a 1x1 fully transparent window)
-       under an off-screen GPU load like an uncapped game, with the old and the new way of capturing. The load slows
+       under an off-screen GPU load like an uncapped game, with the old and the new way of capturing. The load keeps
+       the GPU's queue busy on only a few of its cores; the GPU's board power is read 20 times a second and the load
+       stops at once above -MaxWatts (default 280, at most 300: Reo's limit for tests on his PC). It can still slow
        the PC's own rendering while it runs (about 1.5 minutes): use it only when the PC is not in use.
 
   Writes build\capture-load\<time>\report.md and prints it.
@@ -26,7 +28,8 @@ param(
     [switch]$NoBuild,
     [switch]$GpuLoad,
     [double]$Seconds = 10,
-    [int]$Rounds = 2
+    [int]$Rounds = 2,
+    [ValidateRange(1, 300)][double]$MaxWatts = 280
 )
 
 $ErrorActionPreference = 'Stop'
@@ -133,18 +136,24 @@ $report += '', '## DWM composition under a GPU load (dc-gpu-contention)', ''
 if (-not $GpuLoad) {
     Note '- not run (needs -GpuLoad; the load slows the PC while it runs)'
 } else {
-    $lines = & $contention --seconds $Seconds --rounds $Rounds 2>&1 | ForEach-Object { "$_" }
+    $lines = & $contention --seconds $Seconds --rounds $Rounds --max-watts $MaxWatts 2>&1 | ForEach-Object { "$_" }
     $code = $LASTEXITCODE
     $report += '```', $lines, '```'
     $lines | ForEach-Object { Write-Host "  $_" }
     $res = @{}
+    $peak = $null
     foreach ($l in $lines) {
         if ($l -match '^RESULT case=(\S+) n=\d+ late=([0-9.]+)') {
             $case = $Matches[1]
             if (-not $res.ContainsKey($case)) { $res[$case] = @() }
             $res[$case] += [double]$Matches[2]
+        } elseif ($l -match '^RESULT power peak_w=([0-9.]+) limit_w=([0-9.]+) readings="([^"]*)" stopped=(\d)') {
+            $peak = [double]$Matches[1]
+            Note ("  GPU power: highest reading {0:N0} W (limit {1} W, {2}){3}" -f $peak, $Matches[2], $Matches[3],
+                $(if ($Matches[4] -eq '1') { ', the guard stopped the load' } else { '' }))
         }
     }
+    Check ($null -ne $peak -and $peak -le 300) 'the GPU stayed at or below 300 W'
     Check ($code -eq 0) "dc-gpu-contention ran without errors (exit $code)"
     if ($res.ContainsKey('load+old') -and $res.ContainsKey('load+new')) {
         $old = ($res['load+old'] | Measure-Object -Average).Average

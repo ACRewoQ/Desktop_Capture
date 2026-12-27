@@ -8,18 +8,21 @@
 // The tool runs, a few seconds each:
 //   idle       nothing
 //   old, new   a capture of the primary monitor, old way / new way (see capture.hpp), without load
-//   load       an off-screen GPU load like an uncapped game (own D3D11 device, never shown)
+//   load       an off-screen GPU load that keeps the GPU's queue busy like an uncapped game, on only a few of its
+//              cores (own D3D11 device, never shown; see GpuLoad)
 //   load+old   the load and the old capture
 //   load+new   the load and capd's capture sources
 // and measures how regularly DWM composes: a 1x1 window at the corner of the primary monitor, fully transparent,
 // presents every refresh without drawing anything (no GPU work of its own that the load could delay) and records
 // when DWM takes each frame. "late" = an interval longer than 1.5 refresh periods.
 //
-// Nothing is shown and nothing is played. The GPU load does slow down the PC's own rendering while it runs (that
-// is the game it stands for), so run it when the PC is not in use, or say so first.
+// The GPU's board power is read through NVML 20 times a second during the whole run; the load stops at once above
+// --max-watts (default 280, at most 300: Reo's limit for tests on his PC), and without NVML nothing runs.
+// Nothing is shown and nothing is played, but the load can slow down the PC's own rendering while it runs (that is
+// the game it stands for), so run it only when the PC is not in use.
 //
-//   dc-gpu-contention [--seconds S] [--rounds N] [--method wgc|dda] [--draw-ms MS]
-// One RESULT line per case.
+//   dc-gpu-contention [--seconds S] [--rounds N] [--method wgc|dda] [--pass-ms MS] [--load-groups N] [--max-watts W]
+// One RESULT line per case, then RESULT power (the highest reading).
 
 #include "capture.hpp"
 
@@ -40,6 +43,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -285,51 +289,261 @@ private:
     ComPtr<IDCompositionVisual> visual_;
 };
 
+// --- GPU power guard -----------------------------------------------------------------------------------------------
+
+struct nvmlDevice_st;  // NVML's opaque device handle
+
+// Watches the board power of the NVIDIA GPU(s) through NVML (nvml.dll comes with the driver; reading needs no admin
+// rights), 20 times a second. Reo's limit for tests on his PC is 300 W: the load stops as soon as one reading is
+// above the limit given (280 W by default), or when the power cannot be read for half a second. Without NVML the
+// tool refuses to run, because the power could not be watched.
+class PowerGuard {
+public:
+    struct Stats {
+        double avgW = 0, maxW = 0;
+        std::size_t n = 0;
+    };
+
+    explicit PowerGuard(double limitW) : limitW_(limitW) {
+        lib_ = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!lib_) {
+            wchar_t dir[MAX_PATH] = {};
+            const DWORD n = GetEnvironmentVariableW(L"ProgramW6432", dir, MAX_PATH);
+            if (n > 0 && n < MAX_PATH) {
+                const std::wstring path = std::wstring(dir) + L"\\NVIDIA Corporation\\NVSMI\\nvml.dll";
+                lib_ = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+            }
+        }
+        if (!lib_) throw std::runtime_error("NVML (nvml.dll) not found: the GPU power cannot be watched, so no load is run");
+        try {
+            init_ = fn<InitFn>("nvmlInit_v2");
+            shutdown_ = fn<ShutdownFn>("nvmlShutdown");
+            const auto count = fn<CountFn>("nvmlDeviceGetCount_v2");
+            const auto handle = fn<HandleFn>("nvmlDeviceGetHandleByIndex_v2");
+            const auto name = fn<NameFn>("nvmlDeviceGetName");
+            power_ = fn<PowerFn>("nvmlDeviceGetPowerUsage");
+            fields_ = fn<FieldsFn>("nvmlDeviceGetFieldValues", false);  // instant readings, newer drivers
+            if (init_() != 0) throw std::runtime_error("nvmlInit failed");
+            inited_ = true;
+            unsigned n = 0;
+            if (count(&n) != 0 || n == 0) throw std::runtime_error("NVML sees no NVIDIA GPU");
+            for (unsigned i = 0; i < n; ++i) {
+                nvmlDevice_st* d = nullptr;
+                if (handle(i, &d) != 0) continue;
+                devices_.push_back(d);
+                char text[96] = {};
+                if (name(d, text, sizeof text) == 0) names_ += (names_.empty() ? "" : ", ") + std::string(text);
+            }
+            if (devices_.empty()) throw std::runtime_error("NVML gives no GPU handle");
+            double w = 0;
+            instant_ = fields_ != nullptr && read(true, w) && w > 1.0;
+            if (!instant_ && !read(false, w)) throw std::runtime_error("NVML gives no power reading");
+        } catch (...) {
+            close();
+            throw;
+        }
+        thread_ = std::thread([this] { loop(); });
+    }
+    ~PowerGuard() {
+        stop_ = true;
+        if (thread_.joinable()) thread_.join();
+        close();
+    }
+    PowerGuard(const PowerGuard&) = delete;
+    PowerGuard& operator=(const PowerGuard&) = delete;
+
+    const std::atomic<bool>& tripped() const { return tripped_; }
+    double limitW() const { return limitW_; }
+    const std::string& gpus() const { return names_; }
+    const char* reading() const { return instant_ ? "instant readings" : "1 s averages"; }
+    std::string tripReason() const {
+        std::lock_guard lock(mutex_);
+        return tripReason_;
+    }
+    double peakW() const {
+        std::lock_guard lock(mutex_);
+        return peak_;
+    }
+    // The readings since the last call.
+    Stats take() {
+        std::lock_guard lock(mutex_);
+        Stats s;
+        s.n = n_;
+        s.avgW = n_ ? sum_ / double(n_) : 0;
+        s.maxW = max_;
+        sum_ = max_ = 0;
+        n_ = 0;
+        return s;
+    }
+
+private:
+    // nvmlFieldValue_t (nvml.h)
+    struct FieldValue {
+        unsigned int fieldId;
+        unsigned int scopeId;
+        long long timestamp;
+        long long latencyUsec;
+        int valueType;
+        int nvmlReturn;
+        union {
+            double dVal;
+            int siVal;
+            unsigned int uiVal;
+            unsigned long ulVal;
+            unsigned long long ullVal;
+            long long sllVal;
+            unsigned short usVal;
+        } value;
+    };
+    static_assert(sizeof(FieldValue) == 40, "nvmlFieldValue_t layout");
+    static constexpr unsigned kPowerInstant = 186;  // NVML_FI_DEV_POWER_INSTANT, milliwatts
+
+    using InitFn = int (*)();
+    using ShutdownFn = int (*)();
+    using CountFn = int (*)(unsigned int*);
+    using HandleFn = int (*)(unsigned int, nvmlDevice_st**);
+    using NameFn = int (*)(nvmlDevice_st*, char*, unsigned int);
+    using PowerFn = int (*)(nvmlDevice_st*, unsigned int*);  // milliwatts; a 1 s average on Ampere and newer
+    using FieldsFn = int (*)(nvmlDevice_st*, int, FieldValue*);
+
+    template <typename F>
+    F fn(const char* name, bool required = true) {
+        const FARPROC p = GetProcAddress(lib_, name);
+        if (!p) {
+            if (required) throw std::runtime_error(std::string("nvml.dll lacks ") + name);
+            return nullptr;
+        }
+        F f = nullptr;
+        static_assert(sizeof f == sizeof p, "function pointer size");
+        std::memcpy(&f, &p, sizeof f);
+        return f;
+    }
+
+    // Total board power of all NVIDIA GPUs, in watts.
+    bool read(bool instant, double& watts) const {
+        double total = 0;
+        for (auto* d : devices_) {
+            double mw = 0;
+            if (instant) {
+                FieldValue v{};
+                v.fieldId = kPowerInstant;
+                if (fields_(d, 1, &v) != 0 || v.nvmlReturn != 0) return false;
+                switch (v.valueType) {
+                case 0: mw = v.value.dVal; break;
+                case 1: mw = double(v.value.uiVal); break;
+                case 2: mw = double(v.value.ulVal); break;
+                case 3: mw = double(v.value.ullVal); break;
+                case 4: mw = double(v.value.sllVal); break;
+                case 5: mw = double(v.value.siVal); break;
+                case 6: mw = double(v.value.usVal); break;
+                default: return false;
+                }
+            } else {
+                unsigned int value = 0;
+                if (power_(d, &value) != 0) return false;
+                mw = double(value);
+            }
+            total += mw / 1000.0;
+        }
+        watts = total;
+        return true;
+    }
+
+    void loop() {
+        Ticker ticker;
+        int failures = 0;
+        while (!stop_) {
+            double w = 0;
+            if (read(instant_, w)) {
+                failures = 0;
+                std::lock_guard lock(mutex_);
+                sum_ += w;
+                ++n_;
+                max_ = std::max(max_, w);
+                peak_ = std::max(peak_, w);
+                if (w > limitW_ && !tripped_) {
+                    char buf[96];
+                    std::snprintf(buf, sizeof buf, "GPU power %.0f W above the %.0f W limit", w, limitW_);
+                    tripReason_ = buf;
+                    tripped_ = true;
+                }
+            } else if (++failures >= 10 && !tripped_) {
+                std::lock_guard lock(mutex_);
+                tripReason_ = "the GPU power could not be read";
+                tripped_ = true;
+            }
+            ticker.sleepMs(50);
+        }
+    }
+
+    void close() {
+        if (inited_ && shutdown_) shutdown_();
+        inited_ = false;
+        if (lib_) FreeLibrary(lib_);
+        lib_ = nullptr;
+    }
+
+    double limitW_;
+    HMODULE lib_ = nullptr;
+    bool inited_ = false;
+    bool instant_ = false;
+    InitFn init_ = nullptr;
+    ShutdownFn shutdown_ = nullptr;
+    PowerFn power_ = nullptr;
+    FieldsFn fields_ = nullptr;
+    std::vector<nvmlDevice_st*> devices_;
+    std::string names_;
+    std::thread thread_;
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> tripped_{false};
+    mutable std::mutex mutex_;
+    std::string tripReason_;
+    double sum_ = 0, max_ = 0, peak_ = 0;
+    std::size_t n_ = 0;
+};
+
 // --- GPU load ------------------------------------------------------------------------------------------------------
 
-const char kShaders[] = R"(
+const char kShader[] = R"(
 cbuffer Params : register(b0) { uint iters; float seed; float2 pad; };
-float4 vs(uint id : SV_VertexID) : SV_Position {
-    float2 uv = float2((id << 1) & 2, id & 2);
-    return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
-}
-float4 ps(float4 pos : SV_Position) : SV_Target {
-    float2 p = frac(pos.xy * 0.000731 + seed);
+RWStructuredBuffer<float> sink : register(u0);
+[numthreads(64, 1, 1)]
+void cs(uint3 id : SV_DispatchThreadID) {
+    float2 p = frac(float2(id.x * 0.000731, id.x * 0.000117) + seed);
     float a = 0;
     [loop] for (uint i = 0; i < iters; ++i) {
         p = frac(float2(p.x * p.x - p.y * p.y, 2.0 * p.x * p.y) + float2(0.3137, 0.1719));
         a += p.x * p.y;
     }
-    return float4(frac(a), p, 1);
+    sink[id.x] = a + p.x;
 }
 )";
 
-// Draws a heavy full-screen pass into an off-screen 1920x1080 target, three passes in flight at all times, like a
-// game without a frame rate cap. Each pass takes about drawMs on the GPU (calibrated), far below the 2 s TDR limit.
+// Keeps the GPU's queue busy at all times, like a game without a frame rate cap, but on only a few of the GPU's
+// cores: `groups` thread groups of 64 threads, and one group runs on one SM (the RTX 5090 has 170). What capd's copy
+// waits for is the GPU switching from the game's work to ours, and that switch is the same however few cores the
+// other process keeps busy, so the load stays far below Reo's 300 W limit (the power guard checks every reading).
+// Consecutive dispatches write the same buffer, so the driver runs them one after another, never more than `groups`
+// groups at once. Each dispatch takes about 1 ms on the GPU (calibrated, far below the 2 s TDR limit), a pass is
+// passMs worth of dispatches, and three passes are in flight.
 class GpuLoad {
 public:
-    explicit GpuLoad(double drawMs) {
+    GpuLoad(double passMs, unsigned groups, const std::atomic<bool>& halt) : groups_(groups), halt_(halt) {
         check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device_,
                                 nullptr, &context_),
               "D3D11CreateDevice (load)");
-        ComPtr<ID3DBlob> vsBlob, psBlob, errors;
-        check(D3DCompile(kShaders, sizeof kShaders - 1, "load", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vsBlob, &errors),
-              "D3DCompile vs");
-        check(D3DCompile(kShaders, sizeof kShaders - 1, "load", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &psBlob, &errors),
-              "D3DCompile ps");
-        check(device_->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &vs_), "vs");
-        check(device_->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, &ps_), "ps");
-        D3D11_TEXTURE2D_DESC td{};
-        td.Width = 1920;
-        td.Height = 1080;
-        td.MipLevels = 1;
-        td.ArraySize = 1;
-        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        td.SampleDesc.Count = 1;
-        td.Usage = D3D11_USAGE_DEFAULT;
-        td.BindFlags = D3D11_BIND_RENDER_TARGET;
-        check(device_->CreateTexture2D(&td, nullptr, &target_), "load target");
-        check(device_->CreateRenderTargetView(target_.Get(), nullptr, &rtv_), "load rtv");
+        ComPtr<ID3DBlob> blob, errors;
+        check(D3DCompile(kShader, sizeof kShader - 1, "load", nullptr, nullptr, "cs", "cs_5_0", 0, 0, &blob, &errors),
+              "D3DCompile cs");
+        check(device_->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &cs_), "cs");
+        D3D11_BUFFER_DESC sd{};
+        sd.ByteWidth = static_cast<UINT>(groups_ * 64 * sizeof(float));
+        sd.Usage = D3D11_USAGE_DEFAULT;
+        sd.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+        sd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+        sd.StructureByteStride = sizeof(float);
+        check(device_->CreateBuffer(&sd, nullptr, &sink_), "load sink");
+        check(device_->CreateUnorderedAccessView(sink_.Get(), nullptr, &uav_), "load uav");
         D3D11_BUFFER_DESC bd{};
         bd.ByteWidth = 16;
         bd.Usage = D3D11_USAGE_DYNAMIC;
@@ -338,7 +552,11 @@ public:
         check(device_->CreateBuffer(&bd, nullptr, &params_), "load params");
         const D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT, 0};
         for (auto& q : done_) check(device_->CreateQuery(&qd, &q), "load query");
-        calibrate(drawMs);
+        context_->CSSetShader(cs_.Get(), nullptr, 0);
+        context_->CSSetConstantBuffers(0, 1, params_.GetAddressOf());
+        context_->CSSetUnorderedAccessViews(0, 1, uav_.GetAddressOf(), nullptr);
+        calibrate();
+        perPass_ = std::max(1u, static_cast<unsigned>(passMs / std::max(dispatchMs_, 0.05) + 0.5));
     }
     ~GpuLoad() { stop(); }
 
@@ -351,33 +569,27 @@ public:
         running_ = false;
         if (thread_.joinable()) thread_.join();
     }
-    std::uint64_t draws() const { return draws_.load(); }
-    double drawMs() const { return drawMs_; }
+    std::uint64_t passes() const { return passes_.load(); }
+    double dispatchMs() const { return dispatchMs_; }
+    unsigned dispatchesPerPass() const { return perPass_; }
     unsigned iterations() const { return iters_; }
+    unsigned groups() const { return groups_; }
 
 private:
-    void draw() {
+    void setIterations(unsigned iters) {
         D3D11_MAPPED_SUBRESOURCE m{};
-        if (SUCCEEDED(context_->Map(params_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-            struct {
-                unsigned iters;
-                float seed;
-                float pad[2];
-            } p{iters_, float(draws_.load() % 1000) * 0.001f, {0, 0}};
-            std::memcpy(m.pData, &p, sizeof p);
-            context_->Unmap(params_.Get(), 0);
-        }
-        const D3D11_VIEWPORT vp{0, 0, 1920, 1080, 0, 1};
-        context_->RSSetViewports(1, &vp);
-        context_->OMSetRenderTargets(1, rtv_.GetAddressOf(), nullptr);
-        context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        context_->VSSetShader(vs_.Get(), nullptr, 0);
-        context_->PSSetShader(ps_.Get(), nullptr, 0);
-        context_->PSSetConstantBuffers(0, 1, params_.GetAddressOf());
-        context_->Draw(3, 0);
+        check(context_->Map(params_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m), "load params map");
+        const struct {
+            unsigned iters;
+            float seed;
+            float pad[2];
+        } p{iters, 0.123f, {0, 0}};
+        std::memcpy(m.pData, &p, sizeof p);
+        context_->Unmap(params_.Get(), 0);
+        iters_ = iters;
     }
 
-    // GPU time of one pass at the current iteration count, in ms.
+    // GPU time of one dispatch at the current iteration count, in ms (-1 if the timestamps are unusable).
     double measure() {
         const D3D11_QUERY_DESC dj{D3D11_QUERY_TIMESTAMP_DISJOINT, 0}, ts{D3D11_QUERY_TIMESTAMP, 0};
         ComPtr<ID3D11Query> disjoint, t0, t1;
@@ -386,7 +598,7 @@ private:
         check(device_->CreateQuery(&ts, &t1), "ts1");
         context_->Begin(disjoint.Get());
         context_->End(t0.Get());
-        draw();
+        context_->Dispatch(groups_, 1, 1);
         context_->End(t1.Get());
         context_->End(disjoint.Get());
         D3D11_QUERY_DATA_TIMESTAMP_DISJOINT d{};
@@ -398,51 +610,59 @@ private:
         return double(b - a) * 1000.0 / double(d.Frequency);
     }
 
-    void calibrate(double targetMs) {
-        iters_ = 32;
-        double ms = 0;
-        for (int round = 0; round < 16; ++round) {
+    void calibrate() {
+        constexpr double kTargetMs = 1.0;
+        unsigned iters = 256;
+        double ms = -1;
+        for (int round = 0; round < 16 && !halt_; ++round) {
+            setIterations(iters);
             ms = -1;
             for (int k = 0; k < 3 && ms < 0; ++k) ms = measure();
             if (ms <= 0) continue;
-            if (ms > targetMs * 0.8 && ms < targetMs * 1.25) break;
-            const double scale = std::clamp(targetMs / ms, 0.25, 4.0);
-            iters_ = std::clamp(static_cast<unsigned>(double(iters_) * scale), 1u, 1u << 20);
+            if (ms > kTargetMs * 0.8 && ms < kTargetMs * 1.25) break;
+            const double scale = std::clamp(kTargetMs / ms, 0.25, 4.0);
+            iters = std::clamp(static_cast<unsigned>(double(iters) * scale), 1u, 1u << 24);
         }
-        drawMs_ = ms;
+        dispatchMs_ = ms;
     }
 
     void loop() {
+        std::array<bool, 3> issued{};
         std::size_t i = 0, inFlight = 0;
-        while (running_) {
+        while (running_ && !halt_) {
             if (inFlight == done_.size()) {
-                while (running_ && context_->GetData(done_[i].Get(), nullptr, 0, 0) == S_FALSE) SwitchToThread();
+                while (running_ && !halt_ && context_->GetData(done_[i].Get(), nullptr, 0, 0) == S_FALSE) SwitchToThread();
+                if (!running_ || halt_) break;
                 --inFlight;
             }
-            draw();
+            for (unsigned k = 0; k < perPass_; ++k) context_->Dispatch(groups_, 1, 1);
             context_->End(done_[i].Get());
             context_->Flush();
+            issued[i] = true;
             ++inFlight;
-            ++draws_;
+            ++passes_;
             i = (i + 1) % done_.size();
         }
         // let the queued passes finish before the device goes away
-        for (auto& q : done_)
-            while (context_->GetData(q.Get(), nullptr, 0, 0) == S_FALSE) SwitchToThread();
+        for (std::size_t k = 0; k < done_.size(); ++k)
+            if (issued[k])
+                while (context_->GetData(done_[k].Get(), nullptr, 0, 0) == S_FALSE) SwitchToThread();
     }
 
+    unsigned groups_;
+    const std::atomic<bool>& halt_;
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> context_;
-    ComPtr<ID3D11VertexShader> vs_;
-    ComPtr<ID3D11PixelShader> ps_;
-    ComPtr<ID3D11Texture2D> target_;
-    ComPtr<ID3D11RenderTargetView> rtv_;
+    ComPtr<ID3D11ComputeShader> cs_;
+    ComPtr<ID3D11Buffer> sink_;
+    ComPtr<ID3D11UnorderedAccessView> uav_;
     ComPtr<ID3D11Buffer> params_;
     std::array<ComPtr<ID3D11Query>, 3> done_;
-    unsigned iters_ = 32;
-    double drawMs_ = 0;
+    unsigned iters_ = 0;
+    unsigned perPass_ = 1;
+    double dispatchMs_ = 0;
     std::atomic<bool> running_{false};
-    std::atomic<std::uint64_t> draws_{0};
+    std::atomic<std::uint64_t> passes_{0};
     std::thread thread_;
 };
 
@@ -516,9 +736,13 @@ Stats statsOf(std::vector<double> v, double refreshMs) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    double seconds = 10, drawMs = 6;
+    double seconds = 10, passMs = 6, maxWatts = 280;
     int rounds = 2;
+    unsigned groups = 4;
     std::string method = "wgc";
+    const char* usage =
+        "usage: dc-gpu-contention [--seconds S] [--rounds N] [--method wgc|dda] [--pass-ms MS] [--load-groups N]\n"
+        "                         [--max-watts W]   (W at most 300)\n";
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string {
@@ -529,9 +753,11 @@ int main(int argc, char** argv) {
             if (a == "--seconds") seconds = std::atof(next().c_str());
             else if (a == "--rounds") rounds = std::max(1, std::atoi(next().c_str()));
             else if (a == "--method") method = next();
-            else if (a == "--draw-ms") drawMs = std::atof(next().c_str());
+            else if (a == "--pass-ms") passMs = std::clamp(std::atof(next().c_str()), 1.0, 50.0);
+            else if (a == "--load-groups") groups = static_cast<unsigned>(std::clamp(std::atoi(next().c_str()), 1, 64));
+            else if (a == "--max-watts") maxWatts = std::atof(next().c_str());
             else {
-                std::fprintf(stderr, "usage: dc-gpu-contention [--seconds S] [--rounds N] [--method wgc|dda] [--draw-ms MS]\n");
+                std::fprintf(stderr, "%s", usage);
                 return 2;
             }
         } catch (const std::exception& e) {
@@ -539,15 +765,27 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
+    if (!(maxWatts > 0 && maxWatts <= 300)) {
+        std::fprintf(stderr, "--max-watts must be above 0 and at most 300 (Reo's limit for tests on his PC)\n");
+        return 2;
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     try {
+        PowerGuard guard(maxWatts);
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        const PowerGuard::Stats idle = guard.take();
         DwmProbe probe;
-        GpuLoad load(drawMs);
-        std::printf("refresh %.2f ms, load pass %.2f ms on the GPU (%u iterations), capture %s, %g s per case\n",
-                    probe.refreshMs(), load.drawMs(), load.iterations(), method.c_str(), seconds);
-        std::printf("%-10s %7s %7s %7s %7s %8s %9s %8s %9s\n", "case", "late%", "p50", "p99", "max", "dwm f/r",
-                    "capture/s", "skipped", "load/s");
+        GpuLoad load(passMs, groups, guard.tripped());
+        if (guard.tripped()) throw std::runtime_error(guard.tripReason() + " before any load ran");
+        std::printf("GPU %s: %.0f W before the test (%s), the load stops above %.0f W\n", guard.gpus().c_str(),
+                    idle.avgW, guard.reading(), guard.limitW());
+        std::printf("refresh %.2f ms; load: %u groups of 64 threads, passes of %u dispatches x %.2f ms (%u iterations); "
+                    "capture %s; %g s per case\n",
+                    probe.refreshMs(), load.groups(), load.dispatchesPerPass(), load.dispatchMs(), load.iterations(),
+                    method.c_str(), seconds);
+        std::printf("%-10s %7s %7s %7s %7s %8s %9s %8s %9s %11s\n", "case", "late%", "p50", "p99", "max", "dwm f/r",
+                    "capture/s", "skipped", "load/s", "W avg/max");
 
         std::vector<std::string> cases = {"idle", "old", "new", "load"};
         for (int r = 0; r < rounds; ++r) {
@@ -570,35 +808,46 @@ int main(int argc, char** argv) {
             if (withLoad) load.start();
             std::this_thread::sleep_for(std::chrono::seconds(1));  // settle
             probe.take();
+            guard.take();
             const std::uint64_t f0 = capture ? capture->frames() : 0, s0 = capture ? capture->skipped() : 0;
-            const std::uint64_t d0 = load.draws();
+            const std::uint64_t p0 = load.passes();
             const auto t0 = std::chrono::steady_clock::now();
-            std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+            // wait for the case to end, or for the power guard to stop the load
+            while (std::chrono::steady_clock::now() - t0 < std::chrono::duration<double>(seconds) && !guard.tripped())
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
             const auto sample = probe.take();
+            const PowerGuard::Stats power = guard.take();
             const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             const std::uint64_t frames = capture ? capture->frames() - f0 : 0, skipped = capture ? capture->skipped() - s0 : 0;
-            const std::uint64_t draws = load.draws() - d0;
+            const std::uint64_t passes = load.passes() - p0;
             if (capture && error.empty()) error = capture->error();
             if (withLoad) load.stop();
             capture.reset();
+            if (guard.tripped()) error = guard.tripReason() + "; the load was stopped and the test ended";
             std::this_thread::sleep_for(std::chrono::milliseconds(500));  // let the GPU drain between cases
 
             const Stats st = statsOf(sample.intervalsMs, probe.refreshMs());
-            char dwm[32];
+            char dwm[32], watts[32];
             std::snprintf(dwm, sizeof dwm, "%llu/%llu", static_cast<unsigned long long>(sample.dwmFrames),
                           static_cast<unsigned long long>(sample.dwmRefreshes));
-            std::printf("%-10s %7.2f %7.2f %7.2f %7.2f %8s %9.1f %8llu %9.1f%s%s\n", name.c_str(), st.latePct, st.p50,
-                        st.p99, st.max, dwm, double(frames) / elapsed, static_cast<unsigned long long>(skipped),
-                        double(draws) / elapsed, error.empty() ? "" : "  ERROR: ", error.c_str());
+            std::snprintf(watts, sizeof watts, "%.0f/%.0f", power.avgW, power.maxW);
+            std::printf("%-10s %7.2f %7.2f %7.2f %7.2f %8s %9.1f %8llu %9.1f %11s%s%s\n", name.c_str(), st.latePct,
+                        st.p50, st.p99, st.max, dwm, double(frames) / elapsed, static_cast<unsigned long long>(skipped),
+                        double(passes) / elapsed, watts, error.empty() ? "" : "  ERROR: ", error.c_str());
             std::printf("RESULT case=%s n=%zu late=%.3f mean=%.3f p50=%.3f p99=%.3f max=%.3f dwm_frames=%llu "
-                        "dwm_refreshes=%llu capfps=%.2f skipped=%llu loadfps=%.2f error=\"%s\"\n",
+                        "dwm_refreshes=%llu capfps=%.2f skipped=%llu loadfps=%.2f power_avg_w=%.1f power_max_w=%.1f "
+                        "error=\"%s\"\n",
                         name.c_str(), st.n, st.latePct, st.mean, st.p50, st.p99, st.max,
                         static_cast<unsigned long long>(sample.dwmFrames),
                         static_cast<unsigned long long>(sample.dwmRefreshes), double(frames) / elapsed,
-                        static_cast<unsigned long long>(skipped), double(draws) / elapsed, error.c_str());
+                        static_cast<unsigned long long>(skipped), double(passes) / elapsed, power.avgW, power.maxW,
+                        error.c_str());
             std::fflush(stdout);
             if (!error.empty()) ++failures;
+            if (guard.tripped()) break;
         }
+        std::printf("RESULT power peak_w=%.1f limit_w=%.0f readings=\"%s\" stopped=%d\n", guard.peakW(), guard.limitW(),
+                    guard.reading(), guard.tripped() ? 1 : 0);
         return failures == 0 ? 0 : 3;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());

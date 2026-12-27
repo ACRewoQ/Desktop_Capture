@@ -1,5 +1,6 @@
 #include "video_mix.hpp"
 
+#include "clock_stamp.hpp"
 #include "compositor.hpp"
 #include "text_renderer.hpp"
 #include "video_config.hpp"
@@ -413,7 +414,7 @@ void VideoMix::Shared::pass(std::int64_t now) {
 }
 
 void VideoMix::Shared::deviceLost(const std::string& why) {
-    std::cout << "video: GPU lost (" << why << "), recreating" << std::endl;
+    std::cout << clockStamp() << "video: GPU lost (" << why << "), recreating" << std::endl;
     sources.clear();
     text.reset();
     {
@@ -438,7 +439,7 @@ bool VideoMix::Shared::recreateDevice() {
         std::lock_guard lock(mutex);
         adapterName = dev.adapterName;
         error.clear();
-        std::cout << "video: device on " << dev.adapterName << std::endl;
+        std::cout << clockStamp() << "video: device on " << dev.adapterName << std::endl;
         return true;
     } catch (const std::exception& e) {
         std::lock_guard lock(mutex);
@@ -501,7 +502,7 @@ void VideoMix::Shared::logStats() {
     }
     const std::uint64_t cap = captured.load();
     if (!mixLines.empty()) {
-        std::cout << "video: last minute " << (cap - loggedCaptured) << " new pictures, "
+        std::cout << clockStamp() << "video: last minute " << (cap - loggedCaptured) << " new pictures, "
                   << (skipped >= loggedSkipped ? skipped - loggedSkipped : skipped) << " left out (GPU busy)" << mixLines
                   << std::endl;
     }
