@@ -2,13 +2,23 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 
 namespace dc::mixd {
 
 namespace {
 
 constexpr double kRetrySeconds = 3.0;
-constexpr double kProcessScanSeconds = 5.0; // how often the list of applications with audio is renewed
+// How often the list of applications with audio is renewed when nothing asks for it. The scan asks
+// every active output endpoint for its sessions, so it is kept rare (it was every 5 s); the UI asks
+// for a fresh list (/devices/refresh) when its input picker opens.
+constexpr double kProcessScanSeconds = 30.0;
+// Device notifications come in bursts: a display mode change re-creates the HDMI/DP audio endpoints,
+// a Bluetooth headset connects its profiles one by one, a USB device leaves and returns (Reo's PC has
+// such bursts every day). The device list is read again once they stop for kSettle, or kMaxSettle
+// after the first one, instead of once per notification while Windows is still busy.
+constexpr auto kSettle = std::chrono::milliseconds(1000);
+constexpr auto kMaxSettle = std::chrono::milliseconds(4000);
 constexpr int kSharedPeriod = 480; // WASAPI shared mode engine period (10 ms)
 constexpr double kVirtualBridgeMs = 50; // V2: virtual devices stall for tens of ms now and then
 
@@ -27,7 +37,7 @@ DeviceManager::~DeviceManager() { stop(); }
 
 void DeviceManager::start(std::function<void(const State&)> listener) {
     listener_ = std::move(listener);
-    backend_.setChangeCallback([this] { refresh(); });
+    backend_.setChangeCallback([this] { devicesChanged(); });
     thread_ = std::thread([this] { run(); });
 }
 
@@ -67,6 +77,23 @@ void DeviceManager::refresh() {
     cv_.notify_all();
 }
 
+void DeviceManager::devicesChanged() {
+    {
+        std::lock_guard lock(mutex_);
+        const auto now = std::chrono::steady_clock::now();
+        if (!notifyPending_) firstNotify_ = now;
+        notifyPending_ = true;
+        lastNotify_ = now;
+        ++notifications_;
+    }
+    cv_.notify_all();
+}
+
+std::uint64_t DeviceManager::notifications() const {
+    std::lock_guard lock(mutex_);
+    return notifications_;
+}
+
 std::uint64_t DeviceManager::glitches() const {
     std::lock_guard lock(statsMutex_);
     std::uint64_t n = closedGlitches_;
@@ -80,6 +107,19 @@ std::uint64_t DeviceManager::glitches() const {
         n += st.underruns + st.overruns;
     }
     return n;
+}
+
+std::vector<std::string> DeviceManager::takeWakeGaps() const {
+    std::lock_guard lock(statsMutex_);
+    std::vector<std::string> out;
+    for (const auto& s : statStreams_) {
+        const std::int64_t us = s.stream->takeMaxWakeGapUs();
+        if (us < 0) continue;
+        char ms[32];
+        std::snprintf(ms, sizeof ms, "%.1f", static_cast<double>(us) / 1000.0);
+        out.push_back(s.label + " " + ms + " ms");
+    }
+    return out;
 }
 
 std::vector<std::string> DeviceManager::glitchDetails() const {
@@ -113,12 +153,30 @@ std::vector<std::string> DeviceManager::glitchDetails() const {
 }
 
 void DeviceManager::run() {
+    using Clock = std::chrono::steady_clock;
     for (;;) {
         {
             std::unique_lock lock(mutex_);
             // the periodic wake-up retries devices that failed to open and notices failed streams
-            cv_.wait_for(lock, std::chrono::seconds(1), [&] { return wake_ || stop_; });
-            if (stop_) return;
+            // (a stream whose device went away fails at once, so it is closed within a second even
+            // while a burst of notifications is still settling)
+            const auto periodic = Clock::now() + std::chrono::seconds(1);
+            for (;;) {
+                if (stop_) return;
+                if (wake_) break;
+                auto until = periodic;
+                if (notifyPending_) {
+                    const auto due = std::min(lastNotify_ + kSettle, firstNotify_ + kMaxSettle);
+                    if (Clock::now() >= due) {
+                        notifyPending_ = false;
+                        refresh_ = true;
+                        break;
+                    }
+                    until = std::min(until, due);
+                }
+                if (Clock::now() >= periodic) break;
+                cv_.wait_until(lock, until);
+            }
             wake_ = false;
         }
         reconcile();
