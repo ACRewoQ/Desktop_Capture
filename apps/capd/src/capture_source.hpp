@@ -31,6 +31,10 @@ public:
     // Count of OS-side problems recovered from (access lost, pool recreated, ...).
     virtual std::uint64_t recoveries() const = 0;
 
+    // Count of polls that could not take a new image because the GPU had not yet run our copy of the previous one
+    // (it is busy, e.g. with a game). The OS image is held until that copy has run, so the OS never waits for us.
+    virtual std::uint64_t skipped() const { return 0; }
+
     // The captured monitor or window went away (WGC item closed). The owner drops the source and looks again.
     virtual bool closed() const { return false; }
 };

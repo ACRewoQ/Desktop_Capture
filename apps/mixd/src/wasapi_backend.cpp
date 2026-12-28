@@ -486,6 +486,7 @@ public:
     bool sharedFallback() const override { return sharedFallback_; }
     int deviceRate() const override { return static_cast<int>(devRate_); }
     int suggestedPeriod() const override { return suggestedPeriod_.load(); }
+    std::int64_t takeMaxWakeGapUs() override { return startTime_.load() > 0 ? wakeGapUs_.exchange(0) : -1; }
     std::string diagnostics() const override {
         // frames per second the device actually took or gave since start: should be about 48000
         std::string out;
@@ -537,6 +538,14 @@ private:
         return true;
     }
 
+    // stream thread: the longest wait between wake-ups since takeMaxWakeGapUs()
+    void noteWakeGap(double seconds) {
+        const auto us = static_cast<std::int64_t>(seconds * 1e6);
+        auto cur = wakeGapUs_.load(std::memory_order_relaxed);
+        while (us > cur && !wakeGapUs_.compare_exchange_weak(cur, us, std::memory_order_relaxed)) {
+        }
+    }
+
     void markFailed() {
         failed_ = true;
         if (onFailure_) onFailure_();
@@ -553,7 +562,7 @@ private:
         ComInit com;
         proAudio();
         int silentWaits = 0;
-        double lastEvent = 0;
+        double lastEvent = 0, lastWake = 0;
         while (!stop_) {
             if (WaitForSingleObject(event_, 200) != WAIT_OBJECT_0) {
                 if (++silentWaits >= 10) { // 2 s without a period: the device stopped working
@@ -564,6 +573,8 @@ private:
             }
             silentWaits = 0;
             const double now = qpcSecondsNow();
+            if (lastWake > 0) noteWakeGap(now - lastWake);
+            lastWake = now;
             UINT32 padding = 0;
             int frames = bufferFrames_;
             if (!exclusive_) {
@@ -645,6 +656,7 @@ private:
             }
             const double now = qpcSecondsNow();
             const auto gapUs = lastRead > 0 ? static_cast<std::int64_t>((now - lastRead) * 1e6) : 0;
+            if (lastRead > 0) noteWakeGap(now - lastRead);
             lastRead = now;
             if (gapUs > maxGapUs_.load()) maxGapUs_ = gapUs;
             if (eventRateWrong(now)) break;
@@ -739,6 +751,7 @@ private:
     std::atomic<bool> failed_{false};
     std::atomic<std::uint64_t> glitches_{0};
     std::atomic<std::int64_t> lastGapUs_{0}, maxGapUs_{0}, lastSkipped_{0};
+    std::atomic<std::int64_t> wakeGapUs_{0}; // health log: longest wait between wake-ups lately
     std::atomic<std::uint64_t> frames_{0}; // frames rendered or captured since the first period
     std::atomic<std::uint64_t> duplicates_{0}; // captured frames dropped as already delivered
     double devRate_ = kSampleRate;  // rate of the stream's data (the device's own unless Windows converts)
@@ -996,6 +1009,7 @@ public:
         {
             std::lock_guard lock(mutex_);
             sessionPids_ = sessions;
+            sessionsAt_ = qpcSecondsNow();
         }
         return out;
     }
@@ -1012,6 +1026,22 @@ public:
         std::map<DWORD, bool> roots;
         for (const auto& [pid, p] : procs)
             if (lower(p.exe) == want) roots[rootOf(procs, pid)] = false;
+        if (roots.size() > 1) {
+            // several trees (javaw.exe, a browser): the one with a session wins. The application list
+            // is renewed rarely now, so its sessions may be old: ask again, at most every few seconds
+            double at = 0;
+            {
+                std::lock_guard lock(mutex_);
+                at = sessionsAt_;
+            }
+            if (qpcSecondsNow() - at >= kSessionRefreshSeconds) {
+                ComInit com;
+                sessions = sessionPids();
+                std::lock_guard lock(mutex_);
+                sessionPids_ = sessions;
+                sessionsAt_ = qpcSecondsNow();
+            }
+        }
         for (DWORD pid : sessions)
             if (auto it = procs.find(pid); it != procs.end() && lower(it->second.exe) == want) roots[rootOf(procs, pid)] = true;
         DWORD best = 0;
@@ -1081,7 +1111,9 @@ private:
     std::unique_ptr<AsioHost> asio_;
     std::mutex mutex_;
     std::function<void()> cb_;
-    std::set<DWORD> sessionPids_; // from the last enumerateProcesses()
+    std::set<DWORD> sessionPids_; // from the last enumerateProcesses() or findProcess()
+    double sessionsAt_ = -1e9;    // when sessionPids_ was read
+    static constexpr double kSessionRefreshSeconds = 5.0;
 };
 
 } // namespace

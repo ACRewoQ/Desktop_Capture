@@ -209,6 +209,7 @@ std::uint64_t FakeBackend::outputFrames(const std::string& id) {
 }
 
 std::vector<DeviceInfo> FakeBackend::enumerate() {
+    ++enumerations_;
     std::lock_guard lock(mutex_);
     std::vector<DeviceInfo> out;
     for (const auto& d : devices_) out.push_back(d.info);

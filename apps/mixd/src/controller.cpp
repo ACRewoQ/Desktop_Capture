@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <thread>
 
 namespace dc::mixd {
@@ -28,7 +29,8 @@ using control::CallContext;
 
 namespace {
 
-// "HH:MM:SS " in local time, so log lines can be matched with what someone heard
+// "YYYY-MM-DD HH:MM:SS " in local time, so log lines can be matched with what someone heard (with the
+// date: mixd runs for days, and a log without dates could not be lined up with Windows' event log)
 std::string clockStamp() {
     const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     std::tm tm{};
@@ -37,8 +39,18 @@ std::string clockStamp() {
 #else
     localtime_r(&now, &tm);
 #endif
-    char buf[16];
-    std::strftime(buf, sizeof buf, "%H:%M:%S ", &tm);
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S ", &tm);
+    return buf;
+}
+
+// "3d 4h 05m" / "4h 05m" / "12m"
+std::string uptimeText(std::chrono::steady_clock::duration d) {
+    const long long m = std::chrono::duration_cast<std::chrono::minutes>(d).count();
+    char buf[48];
+    if (m >= 24 * 60) std::snprintf(buf, sizeof buf, "%lldd %lldh %02lldm", m / 1440, (m / 60) % 24, m % 60);
+    else if (m >= 60) std::snprintf(buf, sizeof buf, "%lldh %02lldm", m / 60, m % 60);
+    else std::snprintf(buf, sizeof buf, "%lldm", m);
     return buf;
 }
 
@@ -66,7 +78,7 @@ bool samePorts(const PortTable& a, const PortTable& b) { return a.inputs == b.in
 Controller::Controller(asio::io_context& io, control::ControlServer& server, DeviceManager& devices, Engine& engine,
                        shm::AudioRingWriter* shm, Options options)
     : io_(io), server_(server), devices_(devices), engine_(engine), shm_(shm), options_(options), meterTimer_(io),
-      statsTimer_(io), recordTimer_(io), recorderTimer_(io),
+      statsTimer_(io), healthTimer_(io), recordTimer_(io), recorderTimer_(io),
       fx_(io, server, options.plugins, [this] { scheduleRebuild(); }, options.verbose) {
     loader_ = std::make_unique<SampleLoader>([this](SampleLoader::Result r) {
         asio::post(io_, [this, r = std::move(r)]() mutable {
@@ -82,6 +94,7 @@ void Controller::start(const std::vector<DeviceInfo>& devices) {
     scheduleRebuild();
     scheduleMeters();
     scheduleStats();
+    if (options_.healthInterval.count() > 0) scheduleHealth(options_.healthFirst);
 }
 
 void Controller::stop() {
@@ -90,6 +103,7 @@ void Controller::stop() {
         fx_.stop();
         meterTimer_.cancel();
         statsTimer_.cancel();
+        healthTimer_.cancel();
         recordTimer_.cancel();
         recorderTimer_.cancel();
         if (take_) {
@@ -376,7 +390,7 @@ void Controller::publishDevices(const std::vector<DeviceInfo>& devices) {
     for (const auto& d : devices) known_[d.id] = {d.name, d.input};
     server_.publishNow(deviceChanges(devices), {"/devices/input", "/devices/output"});
     if (options_.verbose) {
-        std::cout << "devices:" << std::endl;
+        std::cout << clockStamp() << "devices:" << std::endl;
         for (const auto& d : devices)
             std::cout << "  " << (d.input ? "in  " : "out ") << (d.connected ? "  " : "x ") << d.name << " [" << d.id << "]"
                       << std::endl;
@@ -430,6 +444,41 @@ void Controller::scheduleStats() {
         }
         scheduleStats();
     });
+}
+
+void Controller::scheduleHealth(std::chrono::seconds after) {
+    healthTimer_.expires_after(after);
+    healthTimer_.async_wait([this](asio::error_code ec) {
+        if (ec || stopped_) return;
+        logHealth();
+        scheduleHealth(options_.healthInterval);
+    });
+}
+
+// One line every few minutes, so a long run leaves a trail: when the sound broke up on Reo's PC after
+// hours or a day (on every device, until Windows restarted), nothing in the log said what the system
+// looked like before and after. Stream wake-ups that come late, DPC time going up or the audio engine
+// using more CPU point at the system; dropouts in mixd alone point at mixd.
+void Controller::logHealth() {
+    if (!options_.verbose) return;
+    const auto glitches = devices_.glitches();
+    const auto notifications = devices_.notifications();
+    const auto sys = health_.sample();
+    std::ostringstream line;
+    line << clockStamp() << "health: up " << uptimeText(std::chrono::steady_clock::now() - started_) << ", xruns " << glitches
+         << " (+" << (glitches - healthGlitches_) << "), engine load " << std::round(engine_.cpuLoad() * 100.0) << "%"
+         << ", device notifications +" << (notifications - healthNotifications_);
+    const auto described = sys.describe();
+    if (!described.empty()) line << ", " << described;
+    std::cout << line.str() << std::endl;
+    const auto gaps = devices_.takeWakeGaps();
+    if (!gaps.empty()) {
+        std::string g = "  longest wait between wake-ups:";
+        for (std::size_t i = 0; i < gaps.size(); ++i) g += (i ? ", " : " ") + gaps[i];
+        std::cout << g << std::endl;
+    }
+    healthGlitches_ = glitches;
+    healthNotifications_ = notifications;
 }
 
 // --- recording: the engine owns the state, capd records (docs/spec/protocol.md 5.4.1) ---

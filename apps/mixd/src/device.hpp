@@ -65,6 +65,9 @@ public:
     virtual int suggestedPeriod() const { return 0; }
     // Extra detail for the xrun log (inputs: what the last dropout looked like). Any thread.
     virtual std::string diagnostics() const { return {}; }
+    // The longest wait between two device wake-ups since the previous call, microseconds; -1 = not
+    // measured. For the health log. Any thread.
+    virtual std::int64_t takeMaxWakeGapUs() { return -1; }
 };
 
 class DeviceBackend {

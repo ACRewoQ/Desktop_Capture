@@ -50,6 +50,8 @@ public:
     float takeOutputPeak(const std::string& id);
     // Frames an output device has played so far.
     std::uint64_t outputFrames(const std::string& id);
+    // How many times the device list was read (enumerate()).
+    std::uint64_t enumerations() const { return enumerations_.load(); }
 
     std::vector<DeviceInfo> enumerate() override;
     void setChangeCallback(std::function<void()> cb) override;
@@ -72,6 +74,7 @@ private:
     std::vector<Process> processes_;
     std::map<std::string, std::shared_ptr<Meter>> meters_;
     std::function<void()> cb_;
+    std::atomic<std::uint64_t> enumerations_{0};
 };
 
 } // namespace dc::mixd

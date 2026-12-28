@@ -31,11 +31,12 @@ add_library(dc_mixd_core STATIC
     src/sample_library.cpp
     src/save_folder.cpp
     src/sampler.cpp
+    src/sys_health.cpp
     src/timer_clock.cpp
 )
 if(WIN32)
     target_sources(dc_mixd_core PRIVATE src/wasapi_backend.cpp src/asio_backend.cpp src/control_input_win.cpp)
-    target_link_libraries(dc_mixd_core PUBLIC ole32 avrt winmm mmdevapi dnsapi ws2_32 shell32 user32)
+    target_link_libraries(dc_mixd_core PUBLIC ole32 avrt winmm mmdevapi dnsapi ws2_32 shell32 user32 psapi)
 endif()
 target_include_directories(dc_mixd_core PUBLIC src)
 target_link_libraries(dc_mixd_core PUBLIC dc::protocol dc::control dc::shmaudio dc::clocksync dc::lanmedia dc_version)

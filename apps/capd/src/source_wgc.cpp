@@ -1,6 +1,12 @@
 // Windows.Graphics.Capture source (monitor or window capture). Uses a free-threaded frame pool that the video mix drains with
 // TryGetNextFrame(), so no dispatcher queue or message loop is needed. The newest surface is copied (GPU to GPU) into
-// our own texture so the pool buffer can be returned at once.
+// our own texture.
+//
+// The pool buffer goes back to the system only after the GPU has run that copy. If it went back at once, the
+// compositor (DWM) would have to wait for our pending copy before drawing the next screen image into the buffer,
+// and when a game keeps the GPU busy our copy waits behind the game: the whole desktop, mouse pointer included,
+// then stutters for as long as the capture runs. Holding the buffer instead only makes the system skip capture
+// frames while we are behind.
 
 #include "capture_source.hpp"
 
@@ -25,7 +31,8 @@ namespace {
 namespace wgc = winrt::Windows::Graphics::Capture;
 namespace wgd = winrt::Windows::Graphics::DirectX;
 
-constexpr int kPoolBuffers = 2;
+// One buffer we may hold while our copy is pending, the others for the system to fill meanwhile.
+constexpr int kPoolBuffers = 3;
 
 class WgcSource final : public CaptureSource {
 public:
@@ -59,6 +66,8 @@ public:
                 session_.IsBorderRequired(false);
         } catch (const winrt::hresult_error&) {
         }
+        const D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT, 0};
+        DC_HR(dev_.device->CreateQuery(&qd, &copyDone_));
         session_.StartCapture();
 
         LARGE_INTEGER f;
@@ -68,6 +77,7 @@ public:
 
     ~WgcSource() override {
         try {
+            if (held_) held_.Close();
             item_.Closed(closedToken_);
             session_.Close();
             pool_.Close();
@@ -78,7 +88,13 @@ public:
     const char* name() const override { return "wgc"; }
 
     bool poll() override {
-        // Keep only the newest frame; older ones are dropped (the pool holds at most kPoolBuffers).
+        // The frame copied last time goes back to the pool once the GPU has run the copy.
+        if (held_ && copyFinished()) {
+            held_.Close();
+            held_ = nullptr;
+        }
+
+        // Keep only the newest frame; older ones are dropped (nothing of ours reads them, so they go back at once).
         wgc::Direct3D11CaptureFrame newest{nullptr};
         for (;;) {
             auto f = pool_.TryGetNextFrame();
@@ -87,6 +103,13 @@ public:
             newest = f;
         }
         if (!newest) return false;
+        if (held_) {
+            // The GPU has not run our previous copy yet (it is busy, e.g. with a game). Queueing another copy would
+            // only add to the backlog: skip this frame, the system keeps filling the free buffers.
+            newest.Close();
+            ++skipped_;
+            return false;
+        }
 
         const auto contentSize = newest.ContentSize();
         if (contentSize.Width != size_.Width || contentSize.Height != size_.Height) {
@@ -116,10 +139,11 @@ public:
             const D3D11_BOX box{0, 0, 0, w, h, 1};
             dev_.context->CopySubresourceRegion(texture_.Get(), 0, 0, 0, 0, src.Get(), 0, &box);
         }
+        dev_.context->End(copyDone_.Get());
         // SystemRelativeTime is QPC-based, in 100 ns units.
         const auto t100ns = newest.SystemRelativeTime().count();
         frameQpc_ = static_cast<std::int64_t>(static_cast<double>(t100ns) * static_cast<double>(qpcFreq_) / 1e7);
-        newest.Close();
+        held_ = newest;  // returned to the pool by a later poll(), once the copy has run
         return true;
     }
 
@@ -128,10 +152,19 @@ public:
     UINT height() const override { return height_; }
     std::int64_t frameQpc() const override { return frameQpc_; }
     std::uint64_t recoveries() const override { return recoveries_; }
+    std::uint64_t skipped() const override { return skipped_; }
     // Closed is not always raised for a window item when the window goes away, so the handle is checked as well.
     bool closed() const override { return closed_ || (window_ && !IsWindow(window_)); }
 
 private:
+    // True once the GPU has run the copy out of held_. GetData submits the queued commands if needed, so the copy
+    // cannot sit unsent in our command buffer. A failure (device lost) counts as finished: the frame must go back.
+    bool copyFinished() {
+        BOOL done = FALSE;
+        const HRESULT hr = dev_.context->GetData(copyDone_.Get(), &done, sizeof done, 0);
+        return hr != S_FALSE && (FAILED(hr) || done);
+    }
+
     Device dev_;
     HWND window_ = nullptr;
     wgd::Direct3D11::IDirect3DDevice rtDevice_{nullptr};
@@ -144,6 +177,9 @@ private:
     std::int64_t frameQpc_ = 0;
     std::int64_t qpcFreq_ = 1;
     std::uint64_t recoveries_ = 0;
+    std::uint64_t skipped_ = 0;
+    wgc::Direct3D11CaptureFrame held_{nullptr};  // copied into texture_; the copy may still be pending on the GPU
+    ComPtr<ID3D11Query> copyDone_;               // signalled when that copy has run
     winrt::event_token closedToken_{};
     std::atomic<bool> closed_{false};
 };
