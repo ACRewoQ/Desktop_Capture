@@ -114,6 +114,9 @@ private:
     shm::AudioRingWriter* shm_;
     Options options_;
     asio::steady_timer meterTimer_;
+    // Meter deadlines on a fixed grid: without a raised timer resolution each relative wait rounds up to the ~16 ms
+    // system tick (33 ms became 47 ms, about 21 meter packets a second instead of 30).
+    std::chrono::steady_clock::time_point nextMeter_{};
     asio::steady_timer statsTimer_;
     asio::steady_timer healthTimer_;
     asio::steady_timer recordTimer_;

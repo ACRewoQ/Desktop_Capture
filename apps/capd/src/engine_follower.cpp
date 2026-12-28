@@ -449,7 +449,7 @@ bool EngineFollower::openRecorder(const std::string& path) {
                 mix_ = video_->acquire(mixNo);
                 if (!mix_) throw std::runtime_error("video mix " + std::to_string(mixNo) + " does not exist");
             }
-            recordDevice_ = mix_->device().device.Get();
+            recordDevice_ = mix_->device().device;
         }
         recorder_ = std::make_unique<Recorder>(s, mix_.get(), path, options_.shmSuffix);
 #else
@@ -460,6 +460,7 @@ bool EngineFollower::openRecorder(const std::string& path) {
         recorder_.reset();
 #ifdef _WIN32
         mix_.reset();
+        recordDevice_.Reset();
 #endif
         std::cout << "cannot start recording: " << e.what() << "\n" << std::flush;
         report("error", path, e.what(), 0);
@@ -477,7 +478,7 @@ void EngineFollower::checkSegment() {
     if (!mix_ || (!recorder_ && !segmentPending_)) return;
     const std::string mixError = mix_->error();
     const bool lost = mixError.rfind("GPU lost", 0) == 0;
-    const void* device = mix_->device().device.Get();
+    const Microsoft::WRL::ComPtr<ID3D11Device> device = mix_->device().device;
     if (recorder_ && (lost || device != recordDevice_)) {
         const auto fin = recorder_->stop();
         recorder_.reset();
@@ -493,6 +494,7 @@ void EngineFollower::checkSegment() {
     } else if (nowMs() - segmentSinceMs_ > 15000) {
         segmentPending_ = false;
         mix_.reset();
+        recordDevice_.Reset();
         report("error", "", "the GPU did not come back after a reset: " + mixError, 0);
     }
 #endif
@@ -503,6 +505,7 @@ void EngineFollower::stopRecording(bool doReport) {
     if (segmentPending_) {
         segmentPending_ = false;
         mix_.reset();
+        recordDevice_.Reset();
     }
 #endif
     if (!recorder_) {
@@ -513,6 +516,7 @@ void EngineFollower::stopRecording(bool doReport) {
     recorder_.reset();
 #ifdef _WIN32
     mix_.reset();
+    recordDevice_.Reset();
 #endif
     std::cout << "stopped " << fin.file << " (" << fin.elapsedMs << " ms, " << fin.videoFrames << " frames, "
               << fin.videoDropped << " dropped)" << (fin.error.empty() ? "" : " error: " + fin.error) << "\n"

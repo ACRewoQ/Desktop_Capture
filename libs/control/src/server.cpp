@@ -84,7 +84,9 @@ private:
             }
             lastActivity_ = std::chrono::steady_clock::now();
             decoder_.feed({readBuf_.data(), n});
-            while (!closed_) {
+            // once the session is closing (an error was sent), what the client sent after it is not acted on: a Hello
+            // already in the buffer would otherwise still be accepted for a session that is not in the server's list
+            while (!closed_ && !closing_) {
                 auto payload = decoder_.next();
                 if (!payload) break;
                 auto decoded = decodePayload(*payload);
@@ -328,6 +330,7 @@ void ControlServer::handleHello(const std::shared_ptr<Session>& s, const Hello& 
         // only remote controllers and peer engines come from the LAN, and only after pairing
         AuthDecision d;
         if (hello.role != ClientRole::Remote && hello.role != ClientRole::Peer) d.message = "this role must connect locally";
+        else if (!options_.authorize) d.message = "remote connections are disabled";
         else d = options_.authorize(hello, s->info);
         if (!d.allowed) {
             s->send(Error{ErrorCode::Unauthorized, d.message.empty() ? "not paired" : d.message});

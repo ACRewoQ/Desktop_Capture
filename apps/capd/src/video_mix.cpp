@@ -436,10 +436,14 @@ bool VideoMix::Shared::recreateDevice() {
         auto t = std::make_unique<TextRenderer>(d);
         text = std::move(t);
         devOk = true;
-        std::lock_guard lock(mutex);
-        dev = std::move(d);  // other threads copy it in device(): replaced under the lock (GPU reset)
-        adapterName = dev.adapterName;
-        error.clear();
+        Device old;  // released after the lock: the last reference to the lost device can take a while to go
+        {
+            std::lock_guard lock(mutex);
+            old = std::move(dev);
+            dev = std::move(d);  // other threads copy it in device(): replaced under the lock (GPU reset)
+            adapterName = dev.adapterName;
+            error.clear();
+        }
         std::cout << clockStamp() << "video: device on " << dev.adapterName << std::endl;
         return true;
     } catch (const std::exception& e) {

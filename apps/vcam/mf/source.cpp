@@ -489,10 +489,13 @@ private:
         };
         if (bridge_->producer_alive()) {
             // A slot the producer is writing (or a bad header) delivers nothing: the sample buffer would go out with
-            // whatever an earlier frame left in it, or uninitialized memory. Try again shortly, else no-signal.
-            for (int attempt = 0; attempt < 3 && !wrote; ++attempt) {
-                if (attempt > 0) Sleep(1);
+            // whatever an earlier frame left in it, or uninitialized memory. Try again for up to 2 ms (the producer
+            // finishes a frame copy in about a millisecond; Sleep(1) could take 16 ms here), else no-signal.
+            const int64_t giveUp = qpc_now() + 2 * qpc_freq() / 1000;
+            for (;;) {
                 bridge_->with_latest(put_once);
+                if (wrote || qpc_now() >= giveUp) break;
+                SwitchToThread();
             }
             from_producer = wrote;
         }

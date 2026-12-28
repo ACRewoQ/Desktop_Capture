@@ -24,6 +24,11 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#include <d3d11.h>
+#include <wrl/client.h>
+#endif
+
 namespace dc::control {
 class ControlClient;
 }
@@ -116,7 +121,9 @@ private:
     void followLan(LanHost& h, const proto::ParamTree& tree);
     void followVcam(const proto::ParamTree& tree);
     void dropLan(LanHost& h);
-    const void* recordDevice_ = nullptr;  // the device the running recording encodes on
+    // The device the running recording encodes on. Held (not a bare pointer), so that after a GPU reset a new device
+    // cannot be created at the freed old one's address and look unchanged to checkSegment().
+    Microsoft::WRL::ComPtr<ID3D11Device> recordDevice_;
     bool segmentPending_ = false;         // a GPU reset closed the file; the next one starts on the new device
     std::int64_t segmentSinceMs_ = 0;
 #endif

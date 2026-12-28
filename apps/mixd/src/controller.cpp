@@ -398,7 +398,11 @@ void Controller::publishDevices(const std::vector<DeviceInfo>& devices) {
 }
 
 void Controller::scheduleMeters() {
-    meterTimer_.expires_after(options_.meterInterval);
+    const auto now = std::chrono::steady_clock::now();
+    nextMeter_ += options_.meterInterval;
+    if (nextMeter_ <= now - options_.meterInterval || nextMeter_ > now + options_.meterInterval)
+        nextMeter_ = now + options_.meterInterval;  // first time, or fell behind (busy thread): restart the grid
+    meterTimer_.expires_at(nextMeter_);
     meterTimer_.async_wait([this](asio::error_code ec) {
         if (ec || stopped_) return;
         const auto& tree = server_.store().tree();
@@ -771,7 +775,10 @@ void Controller::stopTake(const std::string& reason) {
     rebuild();
     // let the engine adopt the plan without the take so every file ends on the same block
     const auto target = generation_;
-    for (int i = 0; i < 500 && engine_.adoptedGeneration() < target; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // bounded by time, not by a count of sleeps: a 1 ms sleep lasts up to ~16 ms without a raised timer resolution
+    const auto giveUp = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (engine_.adoptedGeneration() < target && std::chrono::steady_clock::now() < giveUp)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     const bool ok = take->finish();
     std::string err = reason;
     if (err.empty() && !ok) err = take->error();

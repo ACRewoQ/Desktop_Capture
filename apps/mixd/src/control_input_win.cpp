@@ -35,6 +35,7 @@ std::string utf8(const wchar_t* w) {
 constexpr UINT kMsgRegister = WM_APP + 1;   // wParam: RegisterRequest*
 constexpr UINT kMsgUnregister = WM_APP + 2; // wParam: id
 constexpr UINT kMsgLearn = WM_APP + 3;      // wParam: 1 = start, 0 = stop
+constexpr UINT kMsgSwallowDone = WM_APP + 4; // the learned key was released: unhook unless a new learn runs
 constexpr UINT_PTR kReleaseTimer = 1;
 constexpr UINT kReleasePollMs = 15;
 // After a key is learned its own key events are swallowed until it is released. When the release never reaches the
@@ -161,6 +162,9 @@ private:
         case kMsgLearn:
             hook(wp != 0);
             return true;
+        case kMsgSwallowDone:
+            endSwallow(hwnd);
+            return true;
         case WM_HOTKEY: {
             const int id = static_cast<int>(wp);
             auto it = regs_.find(id);
@@ -240,8 +244,9 @@ private:
                 }
                 if (isUp) {
                     self->swallowVk_ = 0;
-                    // unhooking inside the hook procedure is not allowed; the window does it next
-                    PostMessageW(self->hwnd_, kMsgLearn, 0, 0);
+                    // unhooking inside the hook procedure is not allowed; the window does it next (not with
+                    // kMsgLearn 0, which would also end a learn started while the key was held)
+                    PostMessageW(self->hwnd_, kMsgSwallowDone, 0, 0);
                     return 1; // the release of the learned key
                 }
             }
