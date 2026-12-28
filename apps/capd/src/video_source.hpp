@@ -40,6 +40,9 @@ public:
     virtual SourceStatus status() const = 0;
     virtual std::string description() const = 0;
     virtual std::uint64_t recoveries() const { return 0; }
+    // Monitor and window capture: new pictures left out because the GPU had not yet run the copy of the previous
+    // one (see CaptureSource::skipped). Counted since the source was created.
+    virtual std::uint64_t skipped() const { return 0; }
     // QPC time the OS captured the newest picture at (monitor and window capture); 0 = unknown.
     virtual std::int64_t frameQpc() const { return 0; }
 };

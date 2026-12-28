@@ -106,9 +106,7 @@ public:
 
     bool poll() override {
         if (capture_ && capture_->closed()) {
-            recoveries_ += capture_->recoveries();
-            capture_.reset();
-            views_.reset();
+            dropCapture();
             status_ = {"disconnected", "", 0, 0};
             retryAt_ = 0;
         }
@@ -133,13 +131,11 @@ public:
         } catch (const HrError& e) {
             if (deviceLost(e.code())) throw;
             status_ = {"error", errorText(e), 0, 0};
-            capture_.reset();
-            views_.reset();
+            dropCapture();
             return false;
         } catch (const winrt::hresult_error& e) {
             status_ = {"error", winrt::to_string(e.message()), 0, 0};
-            capture_.reset();
-            views_.reset();
+            dropCapture();
             return false;
         }
         if (capture_->texture()) status_ = {"ok", "", int(capture_->width()), int(capture_->height())};
@@ -153,9 +149,17 @@ public:
     int height() const override { return capture_ ? int(capture_->height()) : 0; }
     SourceStatus status() const override { return status_; }
     std::uint64_t recoveries() const override { return recoveries_ + (capture_ ? capture_->recoveries() : 0); }
+    std::uint64_t skipped() const override { return skipped_ + (capture_ ? capture_->skipped() : 0); }
     std::int64_t frameQpc() const override { return capture_ ? capture_->frameQpc() : 0; }
 
 protected:
+    void dropCapture() {
+        recoveries_ += capture_->recoveries();
+        skipped_ += capture_->skipped();
+        capture_.reset();
+        views_.reset();
+    }
+
     static bool deviceLost(HRESULT hr) {
         return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG ||
                hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
@@ -170,6 +174,7 @@ protected:
     ViewCache views_;
     std::uint64_t retryAt_ = 0;
     std::uint64_t recoveries_ = 0;
+    std::uint64_t skipped_ = 0;
 };
 
 class DisplaySource final : public CaptureVideoSource {

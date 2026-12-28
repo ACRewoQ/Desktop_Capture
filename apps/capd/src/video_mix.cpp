@@ -1,5 +1,6 @@
 #include "video_mix.hpp"
 
+#include "clock_stamp.hpp"
 #include "compositor.hpp"
 #include "text_renderer.hpp"
 #include "video_config.hpp"
@@ -128,6 +129,12 @@ struct VideoMix::Shared {
     // DC_CAPD_FRAME_LOG=<file>: one CSV line per tick and capture source, how old the picture on the canvas is
     // (for A/V offset steps: capture latency vs the tick schedule).
     FILE* frameLog = nullptr;
+    // logStats(): the counters at the last line
+    struct LoggedTicks {
+        std::uint64_t ticks = 0, late = 0;
+    };
+    std::map<int, LoggedTicks> loggedTicks;
+    std::uint64_t loggedCaptured = 0, loggedSkipped = 0;
 
     std::atomic<bool> running{false};
     std::thread thread;
@@ -156,6 +163,7 @@ struct VideoMix::Shared {
     void deviceLost(const std::string& why);
     bool recreateDevice();
     void reportSources();
+    void logStats();
     void watch();
 };
 
@@ -406,7 +414,7 @@ void VideoMix::Shared::pass(std::int64_t now) {
 }
 
 void VideoMix::Shared::deviceLost(const std::string& why) {
-    std::cout << "video: GPU lost (" << why << "), recreating" << std::endl;
+    std::cout << clockStamp() << "video: GPU lost (" << why << "), recreating" << std::endl;
     sources.clear();
     text.reset();
     {
@@ -431,7 +439,7 @@ bool VideoMix::Shared::recreateDevice() {
         std::lock_guard lock(mutex);
         adapterName = dev.adapterName;
         error.clear();
-        std::cout << "video: device on " << dev.adapterName << std::endl;
+        std::cout << clockStamp() << "video: device on " << dev.adapterName << std::endl;
         return true;
     } catch (const std::exception& e) {
         std::lock_guard lock(mutex);
@@ -469,6 +477,39 @@ void VideoMix::Shared::reportSources() {
     }
 }
 
+// Once a minute while a mix runs, one line for the log: how many pictures came in, how many were left out because
+// the GPU had not yet run the copy of the previous one (a game keeping it busy), and how the ticks kept up.
+void VideoMix::Shared::logStats() {
+    std::uint64_t skipped = 0;
+    for (const auto& [id, slot] : sources)
+        if (slot.source) skipped += slot.source->skipped();
+    std::string mixLines;
+    {
+        std::lock_guard lock(mutex);
+        for (auto& [id, m] : mixes) {
+            if (!m->running) continue;
+            const auto& st = m->stats;
+            auto& last = loggedTicks[id];
+            const std::uint64_t ticks = st.ticks >= last.ticks ? st.ticks - last.ticks : st.ticks;  // restarted: from 0
+            const std::uint64_t late = st.lateTicks >= last.late ? st.lateTicks - last.late : st.lateTicks;
+            char buf[160];
+            std::snprintf(buf, sizeof buf, " | mix %d: %llu ticks, %llu late, tick %.2f/%.2f ms", id,
+                          static_cast<unsigned long long>(ticks), static_cast<unsigned long long>(late), st.tickMsAvg,
+                          st.tickMsMax);
+            mixLines += buf;
+            last = {st.ticks, st.lateTicks};
+        }
+    }
+    const std::uint64_t cap = captured.load();
+    if (!mixLines.empty()) {
+        std::cout << clockStamp() << "video: last minute " << (cap - loggedCaptured) << " new pictures, "
+                  << (skipped >= loggedSkipped ? skipped - loggedSkipped : skipped) << " left out (GPU busy)" << mixLines
+                  << std::endl;
+    }
+    loggedCaptured = cap;
+    loggedSkipped = skipped;
+}
+
 void VideoMix::Shared::run() {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     // MMCSS "Capture" class: keeps the ticks on time when the machine is busy (as OBS does for its video thread).
@@ -478,6 +519,7 @@ void VideoMix::Shared::run() {
     if (!timer) timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
     const std::int64_t freq = shm::qpcFrequency();
     std::int64_t nextReport = 0;
+    std::int64_t nextStats = shm::nowQpc() + 60 * freq;
     if (const char* path = std::getenv("DC_CAPD_FRAME_LOG"); path && *path) {
         frameLog = std::fopen(path, "w");
         if (frameLog) std::fprintf(frameLog, "mix,tick,due_qpc,source,frame_qpc,age_ms,tick_late_ms\n");
@@ -510,6 +552,10 @@ void VideoMix::Shared::run() {
             nextReport = now + freq / 4;
             reportSources();
             if (devOk && takeTestTrigger("gpu_reset")) deviceLost("simulated by the test switch");
+        }
+        if (now >= nextStats) {
+            nextStats = now + 60 * freq;
+            logStats();
         }
 
         // sleep until the next tick of any running mix (at most 10 ms, so new settings apply quickly)

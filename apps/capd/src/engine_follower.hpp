@@ -78,6 +78,7 @@ private:
     std::unique_ptr<VideoEngine> video_;
     std::shared_ptr<VideoMix> mix_;  // lease on the recorded mix while recording
     std::uint64_t videoRev_ = 0;
+    static constexpr std::int64_t kNeverMs = -(std::int64_t{1} << 40);
     // an output of one mix: the lease, the output and its consumer on the mix
     template <class Output>
     struct OutputHost {
@@ -87,6 +88,7 @@ private:
         std::unique_ptr<Output> out;
         int consumer = 0;
         std::string failure;  // the output could not be created
+        std::int64_t lastReadMs = kNeverMs;  // virtual camera: when an app last read it
     };
     OutputHost<VcamOutput> vcam_;
     OutputHost<FullscreenOutput> monitor_;
@@ -105,6 +107,7 @@ private:
     };
     LanHost preview_, next_, lanOut_;
     void followLan(LanHost& h, const proto::ParamTree& tree);
+    void followVcam(const proto::ParamTree& tree);
     void dropLan(LanHost& h);
     const void* recordDevice_ = nullptr;  // the device the running recording encodes on
     bool segmentPending_ = false;         // a GPU reset closed the file; the next one starts on the new device
