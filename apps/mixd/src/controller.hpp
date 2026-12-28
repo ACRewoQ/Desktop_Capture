@@ -10,6 +10,7 @@
 #include "plan_builder.hpp"
 #include "recorder.hpp"
 #include "sampler.hpp"
+#include "sys_health.hpp"
 
 #include "dc/control/server.hpp"
 #include "dc/shmaudio/ring.hpp"
@@ -35,6 +36,10 @@ public:
         BuildOptions build;
         std::chrono::milliseconds meterInterval{33};
         std::chrono::milliseconds statsInterval{500};
+        // the health line in the log (dropouts, stream wake-ups, DPC load, audio engine, memory): the
+        // first one after healthFirst, then every healthInterval; 0 = none
+        std::chrono::seconds healthFirst{60};
+        std::chrono::seconds healthInterval{600};
         bool verbose = true;
         PluginHost* plugins = nullptr; // VST3 host, null when the build has none
         LanService* lan = nullptr; // LAN streams, inputs and pairing (optional)
@@ -74,6 +79,8 @@ private:
     void rematch();
     void scheduleMeters();
     void scheduleStats();
+    void scheduleHealth(std::chrono::seconds after);
+    void logHealth();
     std::vector<proto::Change> deviceChanges(const std::vector<DeviceInfo>& devices) const;
 
     proto::Result addTrack(control::CallContext& ctx);
@@ -108,6 +115,7 @@ private:
     Options options_;
     asio::steady_timer meterTimer_;
     asio::steady_timer statsTimer_;
+    asio::steady_timer healthTimer_;
     asio::steady_timer recordTimer_;
     std::chrono::steady_clock::time_point recordStart_;
     int captureClients_ = 0; // connected capd processes (role Service, name "capd")
@@ -124,6 +132,10 @@ private:
     std::array<bool, kMaxStrips> shmDisconnected_{};
     std::uint32_t meterSeq_ = 0;
     std::uint64_t loggedGlitches_ = 0;
+    SystemHealth health_;
+    std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
+    std::uint64_t healthGlitches_ = 0;      // xruns at the previous health line
+    std::uint64_t healthNotifications_ = 0; // device notifications at the previous health line
 
     std::shared_ptr<RecorderTake> take_;
     bool takeFromCapture_ = false;

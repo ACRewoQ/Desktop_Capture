@@ -17,8 +17,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <cmath>
 #include <future>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -341,6 +343,62 @@ TEST_CASE("engine with fake devices: inputs reach the outputs, the clock follows
     backend.setConnected("fake-spk", true);
     backend.setConnected("fake-hp", true);
     REQUIRE(settle("device/fake-spk"));
+    devices.stop();
+}
+
+TEST_CASE("device notifications in a burst are read once they settle", "[mixd]") {
+    FakeBackend backend;
+    Engine engine(nullptr);
+    DeviceManager devices(backend, engine, {});
+    std::mutex mutex;
+    int states = 0;
+    bool lineConnected = false;
+    devices.start([&](const DeviceManager::State& s) {
+        std::lock_guard lock(mutex);
+        ++states;
+        lineConnected = false;
+        for (const auto& d : s.devices)
+            if (d.id == "fake-line") lineConnected = d.connected;
+    });
+    auto read = [&](auto get) {
+        std::lock_guard lock(mutex);
+        return get();
+    };
+    for (int i = 0; i < 100 && read([&] { return states; }) == 0; ++i) std::this_thread::sleep_for(20ms);
+    REQUIRE(read([&] { return lineConnected; }));
+    std::this_thread::sleep_for(200ms);
+
+    // 20 notifications in about 0.5 s (a display mode change re-creating HDMI endpoints): nothing is
+    // read while they keep coming, then the list is read once
+    const auto before = backend.enumerations();
+    for (int i = 0; i < 20; ++i) {
+        backend.setConnected("fake-mic", true);
+        std::this_thread::sleep_for(25ms);
+    }
+    CHECK(backend.enumerations() == before);
+    std::this_thread::sleep_for(1500ms);
+    CHECK(backend.enumerations() == before + 1);
+    CHECK(devices.notifications() == 20);
+
+    // notifications that never stop are still followed every few seconds
+    const auto storm = backend.enumerations();
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < 5s) {
+        backend.setConnected("fake-mic", true);
+        std::this_thread::sleep_for(100ms);
+    }
+    CHECK(backend.enumerations() - storm >= 1);
+    CHECK(backend.enumerations() - storm <= 2);
+
+    // a device that goes away shows up as gone about a second later (once its notification settles)
+    std::this_thread::sleep_for(1500ms);
+    backend.setConnected("fake-line", false);
+    const auto unplugged = std::chrono::steady_clock::now();
+    for (int i = 0; i < 100 && read([&] { return lineConnected; }); ++i) std::this_thread::sleep_for(20ms);
+    CHECK_FALSE(read([&] { return lineConnected; }));
+    const auto took = std::chrono::steady_clock::now() - unplugged;
+    CHECK(took >= 900ms);
+    CHECK(took < 2500ms);
     devices.stop();
 }
 

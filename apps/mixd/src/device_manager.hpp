@@ -15,6 +15,7 @@
 #include "engine.hpp"
 #include "plan_builder.hpp"
 
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <map>
@@ -61,12 +62,20 @@ public:
     void stop();
 
     void setDemand(const DeviceDemand& demand); // any thread
-    void refresh();                             // any thread: re-enumerate devices
+    void refresh();                             // any thread: re-enumerate devices now
+    // Any thread: Windows reported a device change (or a stream failed). The device list is read
+    // again once the notifications settle (see kSettle in device_manager.cpp).
+    void devicesChanged();
+    std::uint64_t notifications() const; // device notifications so far (for the health log)
 
     // Dropouts so far: device-side glitches plus bridge underruns/overruns. Any thread.
     std::uint64_t glitches() const;
     // The same counters per stream, for the log: "<device> in: device 0, bridge underruns 2 ...".
     std::vector<std::string> glitchDetails() const;
+    // The longest wait between two device wake-ups of each stream since the previous call, for the
+    // health log: "<device> in 10.3 ms". Long waits mean the stream thread ran late (the system was
+    // busy, or a driver held the CPU). Any thread.
+    std::vector<std::string> takeWakeGaps() const;
 
     // Enumerates synchronously (startup, before the manager thread runs).
     std::vector<DeviceInfo> enumerateNow() { return backend_.enumerate(); }
@@ -100,13 +109,16 @@ private:
     Options options_;
     std::function<void(const State&)> listener_;
 
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::condition_variable cv_;
     DeviceDemand demand_;
     bool demandChanged_ = true;
     bool refresh_ = true;
     bool wake_ = false;
     bool stop_ = false;
+    bool notifyPending_ = false; // device notifications not yet followed by a refresh
+    std::chrono::steady_clock::time_point firstNotify_, lastNotify_;
+    std::uint64_t notifications_ = 0;
     std::thread thread_;
 
     // manager thread only

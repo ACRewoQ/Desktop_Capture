@@ -2,7 +2,8 @@ import QtQuick
 
 // Picks a track's input or the master's output from the engine's device list. The choices are read
 // when it opens (StripModel.inputChoices / outputChoices) and again on changes other than meters
-// (a device plugged in or out while it is open).
+// (a device plugged in or out while it is open). Opening the input list asks the engine to look for
+// applications with audio now (it only looks every 30 s on its own), so one just started shows up.
 ChoiceSheet {
     id: root
     property int row: -1
@@ -13,6 +14,7 @@ ChoiceSheet {
         row = r
         open(name + " の入力", [], null)
         refresh()
+        params.call("/devices/refresh") // the new list arrives as a change and refreshes the choices
     }
     function openOutput() {
         forMaster = true
