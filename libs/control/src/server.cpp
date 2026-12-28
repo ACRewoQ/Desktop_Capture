@@ -13,10 +13,15 @@ namespace dc::control {
 using asio::ip::tcp;
 using namespace dc::proto;
 
+namespace {
+// LAN connections that have not sent an accepted Hello yet (each is closed after idleTimeout anyway).
+constexpr std::size_t kMaxWaitingSessions = 16;
+} // namespace
+
 class ControlServer::Session : public std::enable_shared_from_this<ControlServer::Session> {
 public:
     Session(ControlServer& server, tcp::socket socket, std::uint64_t id)
-        : server_(server), socket_(std::move(socket)), idleTimer_(socket_.get_executor()) {
+        : server_(server), socket_(std::move(socket)), idleTimer_(socket_.get_executor()), decoder_(kMaxHelloFrameBytes) {
         info.connectionId = id;
         asio::error_code ec;
         const auto ep = socket_.remote_endpoint(ec);
@@ -56,6 +61,12 @@ public:
         socket_.shutdown(tcp::socket::shutdown_both, ec);
         socket_.close(ec);
         server_.removeSession(info.connectionId);
+    }
+
+    // Hello accepted: from now on the full frame size is allowed.
+    void markReady() {
+        ready = true;
+        decoder_.setMaxFrameBytes(kMaxFrameBytes);
     }
 
     ClientInfo info;
@@ -185,7 +196,14 @@ void ControlServer::accept() {
         socket.set_option(tcp::no_delay(true));
         const auto id = nextSessionId_++;
         auto session = std::make_shared<Session>(*this, std::move(socket), id);
-        if (!session->info.loopback && !options_.allowRemote && !options_.authorize) {
+        std::size_t waiting = 0;  // connections that have not sent an accepted Hello yet
+        for (const auto& [sid, s] : sessions_)
+            if (!s->ready) ++waiting;
+        if (!session->info.loopback && waiting >= kMaxWaitingSessions) {
+            session->start();
+            session->send(Error{ErrorCode::LimitReached, "too many connections waiting for Hello"});
+            session->closeAfterFlush();
+        } else if (!session->info.loopback && !options_.allowRemote && !options_.authorize) {
             session->start();
             session->send(Error{ErrorCode::Unauthorized, "remote connections are disabled"});
             session->closeAfterFlush();
@@ -332,7 +350,7 @@ void ControlServer::handleHello(const std::shared_ptr<Session>& s, const Hello& 
     s->info.role = hello.role;
     s->info.clientId = hello.clientId;
     s->meterPort = hello.meterPort;
-    s->ready = true;
+    s->markReady();
     ++readyClients_;
 
     Welcome w;

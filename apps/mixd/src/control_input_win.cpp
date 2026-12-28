@@ -37,6 +37,12 @@ constexpr UINT kMsgUnregister = WM_APP + 2; // wParam: id
 constexpr UINT kMsgLearn = WM_APP + 3;      // wParam: 1 = start, 0 = stop
 constexpr UINT_PTR kReleaseTimer = 1;
 constexpr UINT kReleasePollMs = 15;
+// After a key is learned its own key events are swallowed until it is released. When the release never reaches the
+// hook (focus moved to an elevated window, Windows dropped the hook after a timeout), this ends the swallowing: a held
+// key keeps sending auto-repeat downs, so no event for this long means the key is up.
+constexpr UINT_PTR kSwallowTimer = 2;
+constexpr UINT kSwallowPollMs = 250;
+constexpr ULONGLONG kSwallowIdleMs = 1500;
 
 struct RegisterRequest {
     int id;
@@ -166,6 +172,10 @@ private:
             return true;
         }
         case WM_TIMER: {
+            if (wp == kSwallowTimer) {
+                if (swallowVk_ == 0 || GetTickCount64() - lastSwallowMs_ >= kSwallowIdleMs) endSwallow(hwnd);
+                return true;
+            }
             if (wp != kReleaseTimer) return false;
             bool any = false;
             for (auto& [id, reg] : regs_) {
@@ -181,6 +191,7 @@ private:
             return true;
         }
         case WM_CLOSE:
+            endSwallow(hwnd);
             for (const auto& [id, reg] : regs_) UnregisterHotKey(hwnd, id);
             regs_.clear();
             DestroyWindow(hwnd);
@@ -204,6 +215,16 @@ private:
         learning_ = on && hook_;
     }
 
+    // Stops swallowing the learned key and removes the hook unless learning goes on.
+    void endSwallow(HWND hwnd) {
+        KillTimer(hwnd, kSwallowTimer);
+        swallowVk_ = 0;
+        if (!learning_ && hook_) {
+            UnhookWindowsHookEx(hook_);
+            hook_ = nullptr;
+        }
+    }
+
     // Runs on the thread that installed the hook (this one), between its messages.
     static LRESULT CALLBACK keyboardProc(int code, WPARAM wp, LPARAM lp) {
         WinHotkeys* self = hookOwner_;
@@ -211,11 +232,18 @@ private:
             const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp);
             const bool isDown = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
             const bool isUp = wp == WM_KEYUP || wp == WM_SYSKEYUP;
-            if (isUp && self->swallowVk_ != 0 && k->vkCode == self->swallowVk_) {
-                self->swallowVk_ = 0;
-                // unhooking inside the hook procedure is not allowed; the window does it next
-                PostMessageW(self->hwnd_, kMsgLearn, 0, 0);
-                return 1; // the release of the learned key
+            if (self->swallowVk_ != 0 && k->vkCode == self->swallowVk_) {
+                if (isDown) {
+                    // auto-repeat while the learned key is held: the application never saw its first down either
+                    self->lastSwallowMs_ = GetTickCount64();
+                    return 1;
+                }
+                if (isUp) {
+                    self->swallowVk_ = 0;
+                    // unhooking inside the hook procedure is not allowed; the window does it next
+                    PostMessageW(self->hwnd_, kMsgLearn, 0, 0);
+                    return 1; // the release of the learned key
+                }
             }
             if (isDown && self->learning_ && !isModifier(k->vkCode)) {
                 std::uint8_t mods = 0;
@@ -235,6 +263,8 @@ private:
                     }
                     self->learning_ = false;
                     self->swallowVk_ = k->vkCode;
+                    self->lastSwallowMs_ = GetTickCount64();
+                    SetTimer(self->hwnd_, kSwallowTimer, kSwallowPollMs, nullptr); // this thread owns the window
                     if (self->cb_.onLearned) self->cb_.onLearned(trigger);
                     return 1;
                 }
@@ -250,6 +280,7 @@ private:
     HHOOK hook_ = nullptr;
     bool learning_ = false;
     DWORD swallowVk_ = 0;
+    ULONGLONG lastSwallowMs_ = 0; // last event of the swallowed key
     static inline WinHotkeys* hookOwner_ = nullptr;
 };
 

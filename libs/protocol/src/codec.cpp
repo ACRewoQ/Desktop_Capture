@@ -159,6 +159,66 @@ struct DecodeError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// msgpack-c allocates the elements of an array or map as soon as it reads the count, before the elements arrive, so a
+// few bytes announcing 2^32 entries (or many nested containers announcing large counts) cost gigabytes. Every element
+// takes at least one byte, so a payload whose counts add up to more items than it has bytes left is malformed: this
+// walks the encoding once (no allocation) and rejects it before unpack. Then the allocation is bounded by the size.
+bool plausibleMsgpack(const std::uint8_t* p, std::size_t n) {
+    std::size_t pos = 0;
+    std::uint64_t pending = 1;  // items still to read
+    auto be = [&](std::size_t bytes, std::uint64_t& out) {
+        if (n - pos < bytes) return false;
+        out = 0;
+        for (std::size_t i = 0; i < bytes; ++i) out = (out << 8) | p[pos + i];
+        pos += bytes;
+        return true;
+    };
+    auto skip = [&](std::uint64_t bytes) {
+        if (n - pos < bytes) return false;
+        pos += static_cast<std::size_t>(bytes);
+        return true;
+    };
+    auto children = [&](std::uint64_t count) {
+        pending += count;
+        return pending <= n - pos;  // each pending item needs at least one more byte
+    };
+    while (pending > 0) {
+        if (pos >= n) return false;
+        const std::uint8_t b = p[pos++];
+        --pending;
+        std::uint64_t len = 0;
+        if (b <= 0x7f || b >= 0xe0 || b == 0xc0 || b == 0xc2 || b == 0xc3) continue;
+        if (b >= 0x80 && b <= 0x8f) { if (!children(2u * (b & 0x0f))) return false; continue; }
+        if (b >= 0x90 && b <= 0x9f) { if (!children(b & 0x0f)) return false; continue; }
+        if (b >= 0xa0 && b <= 0xbf) { if (!skip(b & 0x1f)) return false; continue; }
+        switch (b) {
+        case 0xc4: case 0xd9: if (!be(1, len) || !skip(len)) return false; break;
+        case 0xc5: case 0xda: if (!be(2, len) || !skip(len)) return false; break;
+        case 0xc6: case 0xdb: if (!be(4, len) || !skip(len)) return false; break;
+        case 0xc7: if (!be(1, len) || !skip(len + 1)) return false; break;
+        case 0xc8: if (!be(2, len) || !skip(len + 1)) return false; break;
+        case 0xc9: if (!be(4, len) || !skip(len + 1)) return false; break;
+        case 0xca: if (!skip(4)) return false; break;
+        case 0xcb: if (!skip(8)) return false; break;
+        case 0xcc: case 0xd0: if (!skip(1)) return false; break;
+        case 0xcd: case 0xd1: if (!skip(2)) return false; break;
+        case 0xce: case 0xd2: if (!skip(4)) return false; break;
+        case 0xcf: case 0xd3: if (!skip(8)) return false; break;
+        case 0xd4: if (!skip(2)) return false; break;
+        case 0xd5: if (!skip(3)) return false; break;
+        case 0xd6: if (!skip(5)) return false; break;
+        case 0xd7: if (!skip(9)) return false; break;
+        case 0xd8: if (!skip(17)) return false; break;
+        case 0xdc: if (!be(2, len) || !children(len)) return false; break;
+        case 0xdd: if (!be(4, len) || !children(len)) return false; break;
+        case 0xde: if (!be(2, len) || !children(2 * len)) return false; break;
+        case 0xdf: if (!be(4, len) || !children(2 * len)) return false; break;
+        default: return false;  // 0xc1 (never used)
+        }
+    }
+    return true;
+}
+
 Value toValue(const msgpack::object& o) {
     switch (o.type) {
     case msgpack::type::NIL: return std::monostate{};
@@ -363,8 +423,12 @@ Bytes encodePayload(const Message& msg) {
 
 DecodeResult decodePayload(std::span<const std::uint8_t> payload) {
     try {
+        if (!plausibleMsgpack(payload.data(), payload.size()))
+            return {std::nullopt, "malformed message (counts exceed the payload)"};
+        // The protocol nests a few levels at most ([type, {key: value}]); deep nesting only costs memory.
+        const msgpack::unpack_limit limit(0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 16);
         msgpack::object_handle oh =
-            msgpack::unpack(reinterpret_cast<const char*>(payload.data()), payload.size());
+            msgpack::unpack(reinterpret_cast<const char*>(payload.data()), payload.size(), nullptr, nullptr, limit);
         const msgpack::object& root = oh.get();
         if (root.type != msgpack::type::ARRAY || root.via.array.size < 2)
             return {std::nullopt, "message must be an array [type, body]"};

@@ -119,7 +119,8 @@ struct VideoMix::Shared {
     std::atomic<std::uint64_t> captured{0};
     std::atomic<std::uint64_t> recoveries{0};
 
-    // video thread only (dev is read by leases' device())
+    // written by the video thread only, under mutex (leases' device() copies it under mutex from other threads); the
+    // video thread itself reads it without the lock
     Device dev;
     bool devOk = false;
     std::unique_ptr<TextRenderer> text;
@@ -425,10 +426,10 @@ bool VideoMix::Shared::recreateDevice() {
     try {
         Device d = createMixerDevice();
         auto t = std::make_unique<TextRenderer>(d);
-        dev = d;
         text = std::move(t);
         devOk = true;
         std::lock_guard lock(mutex);
+        dev = std::move(d);  // other threads copy it in device(): replaced under the lock (GPU reset)
         adapterName = dev.adapterName;
         error.clear();
         std::cout << "video: device on " << dev.adapterName << std::endl;
@@ -607,14 +608,18 @@ void VideoMix::Shared::watch() {
 VideoMix::VideoMix(std::shared_ptr<Shared> shared, int mix) : shared_(std::move(shared)), mix_(mix) {}
 
 VideoMix::~VideoMix() {
-    for (int id : consumerIds_) removeConsumer(id);
+    const std::vector<int> ids = consumerIds_;  // removeConsumer() erases from consumerIds_
+    for (int id : ids) removeConsumer(id);
     std::lock_guard lock(shared_->mutex);
     if (auto it = shared_->mixes.find(mix_); it != shared_->mixes.end()) --it->second->leases;
 }
 
-const Device& VideoMix::device() const { return shared_->dev; }
+Device VideoMix::device() const {
+    std::lock_guard lock(shared_->mutex);
+    return shared_->dev;
+}
 
-const MixSettings& VideoMix::settings() const {
+MixSettings VideoMix::settings() const {
     std::lock_guard lock(shared_->mutex);
     return shared_->mixes.at(mix_)->settings;
 }

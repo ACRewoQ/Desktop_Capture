@@ -13,6 +13,7 @@
 #include "recorder.hpp"
 
 #include "dc/protocol/messages.hpp"
+#include "dc/protocol/param_tree.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -62,6 +63,9 @@ private:
     void stopRecording(bool report);
     void report(const std::string& state, const std::string& file, const std::string& error,
                 std::int64_t durationMs, const std::string& reason = {});
+    // The engine's tree as of this pass. Copied from the client only when its revision changed (the loop runs every
+    // 50 ms and used to copy the whole tree several times per pass).
+    const proto::ParamTree& currentTree();
     void followVideo();
     void followOutputs();
     void reportOutput(const std::string& output, const std::string& state, const std::string& detail);
@@ -74,6 +78,9 @@ private:
     std::unique_ptr<control::ControlClient> client_;
     std::int64_t nextConnectMs_ = 0;
     std::string lastState_;
+    proto::ParamTree tree_;
+    std::uint64_t treeRev_ = 0;
+    bool haveTree_ = false;
 #ifdef _WIN32
     std::unique_ptr<VideoEngine> video_;
     std::shared_ptr<VideoMix> mix_;  // lease on the recorded mix while recording

@@ -128,6 +128,11 @@ ParamTree ControlClient::tree() const {
     return tree_;
 }
 
+std::uint64_t ControlClient::rev() const {
+    std::lock_guard lock(mutex_);
+    return tree_.rev();
+}
+
 Welcome ControlClient::welcome() const {
     std::lock_guard lock(mutex_);
     return welcome_;

@@ -60,8 +60,8 @@ public:
 
     int mix() const { return mix_; }
     // The device and canvas settings at the time of the call (they change on a reset / settings change).
-    const Device& device() const;
-    const MixSettings& settings() const;
+    Device device() const;  // a copy: the video thread replaces the device after a GPU reset
+    MixSettings settings() const;  // a copy: the video thread updates it
     std::uint64_t generation() const;
     std::string sourceDescription() const;
 

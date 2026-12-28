@@ -12,6 +12,9 @@ inline constexpr std::uint16_t kDefaultMeterPort = 47801;   // UDP, client side 
 
 // Upper bound for one framed message. A full snapshot of 64 tracks is well below 1 MiB.
 inline constexpr std::uint32_t kMaxFrameBytes = 16u * 1024u * 1024u;
+// Until a connection's Hello is accepted (Hello is a few hundred bytes): limits what an unpaired LAN host can make the
+// server parse.
+inline constexpr std::uint32_t kMaxHelloFrameBytes = 64u * 1024u;
 
 inline constexpr const char* kMdnsServiceType = "_dcmix._tcp";
 

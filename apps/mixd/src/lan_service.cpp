@@ -147,9 +147,6 @@ void LanService::start(control::ControlServer& server, std::uint16_t controlPort
         std::cerr << "LAN media: cannot open UDP port " << opts_.mediaPort << ": " << e.what()
                   << " (LAN streams disabled)" << std::endl;
     }
-#ifdef _WIN32
-    timeBeginPeriod(1); // 1 ms pump period
-#endif
     pumpRunning_ = true;
     pump_ = std::thread([this] { pumpLoop(); });
 
@@ -185,11 +182,14 @@ void LanService::stop() {
     if (stopping_.exchange(true)) return;
     if (discovery_) discovery_->stop();
     for (auto& [id, p] : peers_) p.conn.reset(); // joins the link threads
-    if (pumpRunning_.exchange(false) && pump_.joinable()) pump_.join();
+    if (pumpRunning_.exchange(false) && pump_.joinable()) {
+        {
+            std::lock_guard lock(mediaMutex_);
+        }
+        pumpWake_.notify_all();
+        pump_.join();
+    }
     if (transport_) transport_->stop();
-#ifdef _WIN32
-    if (started_) timeEndPeriod(1);
-#endif
 }
 
 void LanService::changed() {
@@ -434,6 +434,7 @@ void LanService::publishMedia() {
     }
     mediaSend_ = std::move(send);
     mediaRecv_ = std::move(recv);
+    pumpWake_.notify_all();
 }
 
 // --- receive -------------------------------------------------------------------------------------
@@ -526,9 +527,24 @@ void LanService::onDatagram(std::span<const std::uint8_t> d, const lan::UdpTrans
 void LanService::pumpLoop() {
     lan::raiseThreadPriority();
     double nextReport = 0;
+    // The 1 ms period (and the 1 ms timer resolution it needs) only while there is a stream to send or receive:
+    // without LAN streams the thread sleeps until publishMedia() wakes it.
+    bool fast = false;
     while (pumpRunning_) {
+        bool active = false;
         {
-            std::lock_guard lock(mediaMutex_);
+            std::unique_lock lock(mediaMutex_);
+            active = !mediaSend_.empty() || !mediaRecv_.empty();
+            if (!active) {
+                if (fast) {
+#ifdef _WIN32
+                    timeEndPeriod(1);
+#endif
+                    fast = false;
+                }
+                pumpWake_.wait(lock, [&] { return !pumpRunning_ || !mediaSend_.empty() || !mediaRecv_.empty(); });
+                continue;
+            }
             for (auto& s : mediaSend_)
                 s.sender->pump([&](std::span<const std::uint8_t> dg) {
                     for (const auto& ep : s.to) transport_->send(dg, ep);
@@ -540,8 +556,17 @@ void LanService::pumpLoop() {
                     if (r.haveSource) transport_->send(lan::encodeReport(r.receiver->makeReport(now)), r.source);
             }
         }
+        if (!fast) {
+#ifdef _WIN32
+            timeBeginPeriod(1); // 1 ms pump period
+#endif
+            fast = true;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+#ifdef _WIN32
+    if (fast) timeEndPeriod(1);
+#endif
 }
 
 // --- peers ---------------------------------------------------------------------------------------
