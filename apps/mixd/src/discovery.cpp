@@ -52,6 +52,7 @@ constexpr int kQuietRounds = 3;       // browses without any answer (not even ou
 constexpr auto kMaxInterval = 16min;
 constexpr auto kFreeAfter = 2s;       // an operation's memory is freed this long after its last callback
 constexpr auto kReportEvery = 10min;
+constexpr auto kRegisterWait = 30s;   // a registration Windows has not finished by then is tried again
 
 std::wstring widen(const std::string& s) {
     if (s.empty()) return {};
@@ -119,12 +120,15 @@ struct Op {
 };
 
 // A registration's request, instance and cancel handle stay valid until its deregistration callback,
-// which may come after this engine has gone: they are never freed (once per start or rename).
+// which may come after this engine has gone: they are never freed (once per start, rename or retry).
 struct Registration {
+    std::weak_ptr<State> state;
+    int generation = 0;
     std::wstring name, host;
     PDNS_SERVICE_INSTANCE instance = nullptr;
     DNS_SERVICE_REGISTER_REQUEST req{};
     DNS_SERVICE_CANCEL cancel{};
+    std::atomic<bool> deregistering{false}; // later callbacks are the deregistration's
 };
 
 struct Entry {
@@ -143,6 +147,13 @@ struct State {
     std::map<std::wstring, Clock::time_point> lastResolve; // by name key
     std::list<std::unique_ptr<Op>> ops;                    // open and recently finished operations
     bool dirty = false;
+    // the current registration: 0 = Windows has not answered yet, 1 = registered, -1 = failed
+    int regGeneration = 0;
+    int regResult = 0;
+    unsigned long regStatus = 0;
+    std::wstring regName; // as Windows registered it (it renames on a conflict)
+    Clock::time_point regStarted{};
+    bool regChanged = false; // regResult changed: the discovery thread logs it
 
     ~State() {
         // dnsapi may still call back with an operation whose last callback has not come (or has just come)
@@ -187,8 +198,7 @@ public:
         if (label(instance) == label(self_.instance)) return;
         self_.instance = instance;
         deregisterLocked();
-        std::string err;
-        if (!registerLocked(&err)) logLine(err);
+        registerLocked(nullptr); // a failure is logged and retried by the discovery thread
     }
 
 private:
@@ -202,6 +212,7 @@ private:
         DWORD hostLen = 256;
         GetComputerNameExW(ComputerNameDnsHostname, host, &hostLen);
         auto* r = new Registration; // never freed once registered, see Registration
+        r->state = st_;
         r->name = widen(label(self_.instance)) + kServiceSuffix;
         r->host = std::wstring(host) + L".local";
         const std::wstring proto = std::to_wstring(proto::kProtocolVersion);
@@ -213,11 +224,15 @@ private:
         if (!r->instance) {
             delete r;
             if (error) *error = "DnsServiceConstructInstance failed";
+            registrationFailed(ERROR_OUTOFMEMORY);
             return false;
         }
         {
             std::lock_guard lock(st_->mutex);
             st_->selfKeys.clear(); // our name may have changed
+            r->generation = ++st_->regGeneration;
+            st_->regResult = 0;
+            st_->regStarted = Clock::now();
         }
         r->req.Version = DNS_QUERY_REQUEST_VERSION1;
         r->req.InterfaceIndex = 0;
@@ -230,10 +245,26 @@ private:
             DnsServiceFreeInstance(r->instance);
             delete r;
             if (error) *error = "DnsServiceRegister failed (" + std::to_string(st) + "); Windows 10 1809 or later is required";
+            registrationFailed(st);
             return false;
         }
         reg_ = r;
         return true;
+    }
+
+    void registrationFailed(unsigned long status) {
+        std::lock_guard lock(st_->mutex);
+        st_->regResult = -1;
+        st_->regStatus = status;
+        st_->regChanged = true;
+        st_->cv.notify_all();
+    }
+
+    // The discovery thread's retry when Windows refused or never finished the registration.
+    void reregister() {
+        std::lock_guard lock(regMutex_);
+        deregisterLocked();
+        registerLocked(nullptr);
     }
 
     void deregister() {
@@ -243,11 +274,24 @@ private:
 
     void deregisterLocked() {
         if (!reg_) return;
+        reg_->deregistering = true;
         DnsServiceDeRegister(&reg_->req, nullptr);
         reg_ = nullptr; // stays allocated: the deregistration callback gets the same context
     }
 
-    static VOID WINAPI onRegistered(DWORD, PVOID, PDNS_SERVICE_INSTANCE inst) {
+    static VOID WINAPI onRegistered(DWORD status, PVOID ctx, PDNS_SERVICE_INSTANCE inst) {
+        auto* r = static_cast<Registration*>(ctx);
+        if (!r->deregistering)
+            if (auto st = r->state.lock()) {
+                std::lock_guard lock(st->mutex);
+                if (r->generation == st->regGeneration) {
+                    st->regResult = status == ERROR_SUCCESS ? 1 : -1;
+                    st->regStatus = status;
+                    st->regName = status == ERROR_SUCCESS && inst && inst->pszInstanceName ? inst->pszInstanceName : L"";
+                    st->regChanged = true;
+                    st->cv.notify_all();
+                }
+            }
         if (inst) DnsServiceFreeInstance(inst);
     }
 
@@ -361,6 +405,15 @@ private:
         bool backedOff = false;
         std::size_t timeouts = 0, abandoned = 0; // since the last report
         auto nextReport = Clock::now() + kReportEvery;
+        Clock::duration regRetry = kBrowseEvery; // grows while registering keeps failing
+        Clock::time_point nextRegister{};        // a retry is due then (zero = none planned)
+        auto planRegister = [&](const Clock::time_point now) {
+            nextRegister = now + regRetry;
+            regRetry = std::min<Clock::duration>(regRetry * 2, kMaxInterval);
+        };
+        auto seconds = [](Clock::duration d) {
+            return std::to_string(std::chrono::duration_cast<std::chrono::seconds>(d).count()) + " s";
+        };
 
         // a round without answers (or a browse Windows refused): browse less often after a few
         auto judge = [&](bool answered) {
@@ -369,7 +422,7 @@ private:
                 interval = kBrowseEvery;
                 if (backedOff) {
                     backedOff = false;
-                    logLine("Windows answers again; browsing every 30 s");
+                    logLine("Windows answers again; browsing every " + seconds(kBrowseEvery));
                 }
             } else if (++quiet >= kQuietRounds) {
                 interval = std::min<Clock::duration>(interval * 2, kMaxInterval);
@@ -386,6 +439,37 @@ private:
         std::unique_lock lock(st.mutex);
         while (running_) {
             auto now = Clock::now();
+
+            // the registration: say how it went, and try again when Windows refused it or never answered
+            if (st.regChanged) {
+                st.regChanged = false;
+                if (st.regResult > 0) {
+                    logLine("this engine is advertised as " + narrow(st.regName.c_str()));
+                    regRetry = kBrowseEvery;
+                    nextRegister = {};
+                    if (quiet > 0) { // Windows works: look again now instead of after a long back-off
+                        quiet = 0;
+                        interval = kBrowseEvery;
+                        if (!browse) nextBrowse = now;
+                    }
+                } else if (st.regResult < 0 && nextRegister == Clock::time_point{}) {
+                    planRegister(now);
+                    logLine("Windows did not register this engine (error " + std::to_string(st.regStatus) +
+                            "); trying again in " + seconds(nextRegister - now));
+                }
+            }
+            if (st.regResult == 0 && nextRegister == Clock::time_point{} && now - st.regStarted >= kRegisterWait) {
+                planRegister(now);
+                logLine("Windows has not finished registering this engine after " + seconds(kRegisterWait) +
+                        "; trying again in " + seconds(nextRegister - now));
+            }
+            if (nextRegister != Clock::time_point{} && now >= nextRegister) {
+                nextRegister = {};
+                lock.unlock();
+                reregister(); // regMutex_ before State::mutex, as in rename()
+                lock.lock();
+                now = Clock::now();
+            }
 
             // the open browse has had its time
             if (browse && now >= browseOpened + kBrowseOpen) {
