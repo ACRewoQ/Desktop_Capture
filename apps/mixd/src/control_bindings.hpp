@@ -119,6 +119,9 @@ private:
 
     std::map<int, PendingParam> pendingParams_;
     asio::steady_timer paramTimer_;
+    // Flushes on a fixed grid: a relative 16 ms wait rounds up to two ~16 ms system ticks without a raised timer
+    // resolution (about 32 updates a second instead of 60); on a grid the average stays at the interval.
+    std::chrono::steady_clock::time_point paramNext_{};
     bool paramTimerRunning_ = false;
     std::optional<std::tuple<std::string, std::string, int>> pendingLast_; // trigger, device, value
     asio::steady_timer lastTimer_;
