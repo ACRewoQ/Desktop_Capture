@@ -2,7 +2,7 @@
 
 // System-wide numbers for mixd's health log line (Controller, every few minutes): how busy the
 // kernel's interrupt and DPC work is, the non-paged pool, the Windows audio engine (audiodg.exe), the
-// DNS Client service (Dnscache, which mixd's LAN discovery uses; it can only be restarted with Windows) and
+// DNS Client service (Dnscache, which mixd's LAN discovery uses; it cannot be restarted by hand) and
 // mixd itself. Problems that outlive mixd (sound breaking up on every device until Windows restarts)
 // show up here first, so the log tells when they began and what changed with them. Read-only, no
 // administrator rights needed. Other platforms report nothing (all values stay unknown).
