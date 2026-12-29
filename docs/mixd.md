@@ -71,13 +71,13 @@ Windows のデバイス変更通知は続けて届く（画面モードの切り
 ログの行は `YYYY-MM-DD HH:MM:SS` で始まる（トレイから起動したときは `%LOCALAPPDATA%\DesktopCapture\logs\mixd.log`）。デバイス一覧（`devices:`）にも時刻が付く。起動の 1 分後と、その後 10 分ごとに状態を 1 行出す。
 
 ```
-2026-12-28 01:23:45 health: up 4h 05m, xruns 3 (+0), engine load 4%, device notifications +12, dpc 0.18% (core max 2.6%), int 0.24%, nonpaged 1095 MB, audiodg pid 5120 cpu 1.1% handles 258, mixd private 180 MB handles 900 threads 60
+2026-12-28 01:23:45 health: up 4h 05m, xruns 3 (+0), engine load 4%, device notifications +12, dpc 0.18% (core max 2.6%), int 0.24%, nonpaged 1095 MB, audiodg pid 5120 cpu 1.1% handles 258, dnscache pid 3288 cpu 0.1% threads 12, mixd private 180 MB handles 900 threads 60
   longest wait between wake-ups: {…} Speakers (clock) out 10.6 ms, {…} Microphone in 10.4 ms, … pid 1234 in 10.2 ms
 ```
 
 - `xruns`：起動からの音切れの数（かっこは前の行から）。`engine load`：エンジンの処理にかかった時間の割合。`device notifications`：前の行からの Windows のデバイス変更通知の数。
 - `dpc` / `int`：前の行からの、全 CPU 時間に占める DPC と割り込みの時間（`core max` は DPC が一番多いコア）。ドライバーが CPU を長く握ると上がり、どのデバイスの音も途切れる。
-- `nonpaged`：カーネルの非ページプール。`audiodg`：Windows の音声エンジンのプロセスの CPU（1 コアに対する割合）とハンドル数。pid が変わったら音声サービスが再起動している。`mixd`：自分のメモリー・ハンドル・スレッド。
+- `nonpaged`：カーネルの非ページプール。`audiodg`：Windows の音声エンジンのプロセスの CPU（1 コアに対する割合）とハンドル数。pid が変わったら音声サービスが再起動している。`dnscache`：LAN の相手探し（mDNS）が使う Windows の DNS Client サービスのプロセスの CPU とスレッド数。このサービスは Windows を再起動しないと立ち直らない（2026-12-29、詰まって 1 コアを使い続け、スレッドが 800 本近くになった）。`mixd`：自分のメモリー・ハンドル・スレッド。
 - `longest wait between wake-ups`：ストリームごとの、前の行から一番長かった起こされる間隔。共有モードなら通常 10ms 前後。大きいほど、その間ストリームのスレッドが動けなかった（システム全体が詰まっていた）。
 - Windows 以外ではシステムの項目は出ない。
 
