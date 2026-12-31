@@ -112,9 +112,9 @@ Schema buildV1() {
     // --- tracks ---
     sc.add(i("/track/#/position", 1, kMaxTracks, 1, "画面上の並び順（1 始まり、連番）", RO));
     sc.add(ic("/track/#/channels", {1, 2}, 2, "1 = モノ、2 = ステレオ"));
-    sc.add(e("/track/#/input/kind", {"none", "device", "process", "lan", "sampler"}, "none", "入力の種類"));
+    sc.add(e("/track/#/input/kind", {"none", "device", "process", "lan", "sampler", "player"}, "none", "入力の種類"));
     sc.add(s("/track/#/input/source", "",
-             "入力元（デバイス ID、実行ファイル名（大文字小文字は区別しない）、LAN は <相手の id>/<n>。sampler は \"\" = 全バンク、\"1\"〜\"8\" = そのバンクだけ）"));
+             "入力元（デバイス ID、実行ファイル名（大文字小文字は区別しない）、LAN は <相手の id>/<n>。sampler は \"\" = 全バンク、\"1\"〜\"8\" = そのバンクだけ。player は \"1\"〜\"4\"）"));
     sc.add(i("/track/#/input/channel", 1, 64, 1, "デバイスの何チャンネル目から使うか"));
     sc.add(e("/track/#/input/state", {"none", "ok", "disconnected"}, "none", "入力の接続状態", RO));
     sc.add(f("/track/#/input/lan_buffer_ms", 0.0, 200.0, 0.0, "LAN 入力の受信バッファ目標 ms（0 = 自動）"));
@@ -311,6 +311,33 @@ Schema buildV1() {
     sc.add(s("/lan/peers/#/stream/#/name", "", "相手の LAN 送信ストリームの表示名（接続中だけ）", RO));
     sc.add(b("/lan/peers/#/stream/#/active", false, "相手のストリームに何かが出力している", RO));
 
+    // --- media server: the media client's local API on this PC (protocol.md 5.11) ---
+    sc.add(b("/media_server/enabled", false, "メディアクライアント（同じ PC）の連携APIを使う", LOCAL));
+    sc.add(i("/media_server/port", 1024, 65535, 47880, "連携APIのポート（クライアントの「オプション」→「連携」と同じ値）", LOCAL));
+    sc.add(i("/media_server/memory_limit_mb", 64, 8192, 1024, "サーバの素材に使うメモリの上限 MB", LOCAL));
+    sc.add(e("/media_server/state", {"off", "unreachable", "signed_out", "ok", "error"}, "off",
+             "連携の状態（unreachable = クライアントが動いていない・連携がオフ、signed_out = ログインしていない）", RO));
+    sc.add(s("/media_server/user", "", "クライアントでログインしているユーザー", RO));
+    sc.add(s("/media_server/server", "", "クライアントがつないでいるサーバ", RO));
+    sc.add(s("/media_server/error", "", "直前のエラー内容", RO));
+    sc.add(i("/media_server/memory_used_mb", 0, kI64Max, 0, "サーバの素材に使っているメモリ MB", RO));
+
+    // --- BGM players (protocol.md 5.12) ---
+    sc.add(s("/player/#/queue", "",
+             "曲のリスト（JSON の配列。要素は {\"location\", \"title\", \"artist\", \"duration_ms\"}、location はファイルのパスか "
+             "server:<root>/<path>。最大 1000 曲）"));
+    sc.add(e("/player/#/repeat", {"off", "one", "all"}, "off", "リピート（なし / 1 曲 / 全曲）"));
+    sc.add(b("/player/#/shuffle", false, "シャッフル"));
+    sc.add(e("/player/#/state", {"stopped", "buffering", "playing", "paused", "waiting", "error"}, "stopped",
+             "再生の状態（waiting = メディアクライアントが使えるようになるのを待っている）", RO));
+    sc.add(i("/player/#/index", 0, 1000, 0, "再生中の曲（キューの何番目か、0 = なし）", RO));
+    sc.add(i("/player/#/position_ms", 0, kI64Max, 0, "再生位置 ms", RO));
+    sc.add(i("/player/#/duration_ms", 0, kI64Max, 0, "曲の長さ ms（0 = 不明）", RO));
+    sc.add(s("/player/#/title", "", "曲名", RO));
+    sc.add(s("/player/#/artist", "", "アーティスト", RO));
+    sc.add(s("/player/#/error", "", "直前のエラー内容", RO));
+    sc.add(i("/player/#/underruns", 0, kI64Max, 0, "読み込みが間に合わず無音になった回数", RO));
+
     // --- plugins (VST3, lane A1) ---
     sc.add(s("/plugins/extra_dirs", "", "標準以外の VST3 フォルダー（; 区切り）"));
     sc.add(e("/plugins/scan/state", {"idle", "scanning"}, "idle", "プラグインのスキャン状態", RO));
@@ -430,6 +457,24 @@ Schema buildV1() {
     sc.addMethod({"/devices/refresh", "", "nil", "デバイス・プロセス一覧の更新", "P2"});
     sc.addMethod({"/video/output/report", "output:string, state:string, detail:string?", "nil",
                   "capd が出力（vcam / monitor）の状態をエンジンに知らせる（role = サービスの接続だけ）", "P3"});
+    sc.addMethod({"/media_server/roots", "", "string（JSON）", "保管場所の一覧（[{root, label}]）", "P5"});
+    sc.addMethod({"/media_server/list", "root:string, path:string?, offset:int?, count:int?", "string（JSON）",
+                  "フォルダーの中身（{root, path, total, offset, items:[{name, folder, root, path, location?, size?, title?, artist?, album?, duration_ms?, width?, height?, thumb?}]}、1 回 200 件まで）", "P5"});
+    sc.addMethod({"/media_server/search", "q:string, root:string?, limit:int?", "string（JSON）", "名前とタグで探す（items は list と同じ形、最大 200 件）", "P5"});
+    sc.addMethod({"/media_server/music", "group:string, key:string?, artist:string?", "string（JSON）",
+                  "音楽のアーティスト・アルバム表示（クライアントの /library/music の返事を中継）", "P5"});
+    sc.addMethod({"/media_server/thumb", "root:string, path:string", "string（base64）", "サムネイル（256px、1 枚 200 KB まで）", "P5"});
+    sc.addMethod({"/media_server/check", "", "nil", "連携の状態を今調べる", "P5"});
+    sc.addMethod({"/player/#/play", "index:int?", "nil", "再生（index はキューの何番目から。なし = 続きから）", "P5"});
+    sc.addMethod({"/player/#/pause", "", "nil", "一時停止", "P5"});
+    sc.addMethod({"/player/#/stop", "", "nil", "停止", "P5"});
+    sc.addMethod({"/player/#/next", "", "nil", "次の曲", "P5"});
+    sc.addMethod({"/player/#/prev", "", "nil", "前の曲", "P5"});
+    sc.addMethod({"/player/#/seek", "ms:int", "nil", "曲の中の位置へ移る", "P5"});
+    sc.addMethod({"/player/#/enqueue", "items:string, at:int?", "nil",
+                  "キューに足す（items は queue と同じ JSON の配列か、location 1 つ。at は何番目の前か、なし = 最後）", "P5"});
+    sc.addMethod({"/player/#/remove", "index:int", "nil", "キューから 1 曲消す", "P5"});
+    sc.addMethod({"/player/#/clear", "", "nil", "キューを空にする（停止する）", "P5"});
     sc.addMethod({"/remote/pairing/start", "", "string（6桁コード）", "ペアリング受付開始（2 分、1 台つながるまで）", "P3"});
     sc.addMethod({"/remote/pairing/stop", "", "nil", "ペアリング受付終了", "P3"});
     sc.addMethod({"/remote/unpair", "id:string", "nil", "ペアリングを取り消す（つながっていれば切断）", "P3"});

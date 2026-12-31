@@ -6,6 +6,7 @@ add_executable(dc_tests
     test_integration.cpp
     test_lanmedia.cpp
     test_mediaclient.cpp
+    test_mixd_player.cpp
     test_meter.cpp
     test_mixd.cpp
     test_mixd_lan.cpp

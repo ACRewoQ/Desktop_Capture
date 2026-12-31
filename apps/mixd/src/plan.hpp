@@ -16,6 +16,7 @@ namespace dc::mixd {
 
 class RecorderTake;
 struct SamplerTable;
+class PlayerOutput;
 
 inline constexpr int kMaxStrips = 65;     // 0 = master, 1..64 = tracks
 inline constexpr int kMaxBlockFrames = 1024; // largest chunk the mixer processes at once
@@ -56,6 +57,7 @@ struct StripPlan {
     std::vector<SendPlan> sends;
     Tap shmTap = Tap::None; // export to shared memory slot id (pre: strip channels, post: stereo)
     int samplerBank = -1;   // input from the sampler: -1 = none, 0 = all banks, 1..8 = one bank
+    int player = -1;        // input from a BGM player: -1 = none, 0..3
     int recordStream = -1;  // stream of MixPlan::take this strip is recorded to, -1 = not recorded
     // Fader-free recording mix (MixPlan::ignoreFaders): this strip's gain there (0 = muted, else 1;
     // solo does not apply) and whether other strips feed it (then it runs its own filters and effect
@@ -83,6 +85,7 @@ struct MixPlan {
     mutable std::vector<std::vector<float>> inputScratch;
     std::shared_ptr<RecorderTake> take;           // per-track recording in progress (null = none)
     std::shared_ptr<const SamplerTable> sampler; // pads (null = sampler unused)
+    std::array<std::shared_ptr<PlayerOutput>, 4> players; // BGM players (null = none); rendered once per block
     // /recorder/ignore_faders: recordings and the capture's audio come from a second mix in which every
     // fader is at 0 dB (mute and pan still apply). Effects on strips fed by other strips run as twins
     // there; VST3 effects have none and are skipped in that mix.

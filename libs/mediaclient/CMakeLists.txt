@@ -8,6 +8,10 @@ add_library(dc_mediaclient
 add_library(dc::mediaclient ALIAS dc_mediaclient)
 target_include_directories(dc_mediaclient PUBLIC include)
 target_link_libraries(dc_mediaclient PUBLIC dc_asio)
+if(WIN32)
+    target_sources(dc_mediaclient PRIVATE src/mf_byte_stream.cpp)
+    target_link_libraries(dc_mediaclient PUBLIC mfplat mfuuid)
+endif()
 dc_apply_options(dc_mediaclient)
 
 # The stand-in server for the tests.

@@ -319,6 +319,12 @@ BuildResult buildPlan(const ParamTree& tree, const PortTable& ports, std::uint64
             s.samplerBank = resources.sampler ? bank : -1;
             state = bank >= 0 ? "ok" : "disconnected";
             s.inputDisconnected = bank < 0;
+        } else if (kind == "player") {
+            const auto src = str(tree, base + "/input/source");
+            const int pn = src.size() == 1 && src[0] >= '1' && src[0] <= '4' ? src[0] - '1' : -1;
+            s.player = pn >= 0 && resources.players[static_cast<std::size_t>(pn)] ? pn : -1;
+            state = s.player >= 0 ? "ok" : "disconnected";
+            s.inputDisconnected = s.player < 0;
         } else if (kind != "none" && !kind.empty()) {
             state = "disconnected";
             s.inputDisconnected = true;
@@ -386,6 +392,7 @@ BuildResult buildPlan(const ParamTree& tree, const PortTable& ports, std::uint64
             }
     }
     plan->sampler = resources.sampler;
+    plan->players = resources.players;
 
     for (const auto& in : plan->inputs)
         plan->inputScratch.emplace_back(static_cast<std::size_t>(kMaxBlockFrames * in->channels), 0.0f);

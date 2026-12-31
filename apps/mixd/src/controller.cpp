@@ -85,11 +85,13 @@ Controller::Controller(asio::io_context& io, control::ControlServer& server, Dev
             if (!stopped_) sampleLoaded(std::move(r));
         });
     });
+    startMedia();
 }
 
 void Controller::start(const std::vector<DeviceInfo>& devices) {
     seed(devices);
     registerMethods();
+    applyMediaSettings();
     fx_.start();
     scheduleRebuild();
     scheduleMeters();
@@ -201,6 +203,7 @@ void Controller::registerMethods() {
         return Result{};
     });
     control::registerVideoMethods(server_); // the video mixer's tree; capd does the work
+    registerMediaMethods();
 }
 
 namespace {
@@ -235,7 +238,7 @@ void Controller::onDelta(const Delta& delta) {
                                                 "/system/clock_active", "/devices/", "/mixer/solo_active",
                                                 "/capture/state", "/capture/elapsed_ms", "/capture/file",
                                                 "/capture/error", "/video/", "/lan/", "/remote/", "/recorder/",
-                                                "/control/"};
+                                                "/control/", "/media_server/", "/player/"};
         for (const char* p : kPrefixes)
             if (path.rfind(p, 0) == 0) return true;
         // of the sampler only the pads' mode and volume reach the plan (loaded files arrive separately)
@@ -243,6 +246,7 @@ void Controller::onDelta(const Delta& delta) {
         return endsWith(path, "/input/state") || endsWith(path, "/input/lan_delay_ms");
     };
     for (const auto& c : delta.changes) {
+        if (c.path.rfind("/media_server/", 0) == 0 || c.path.rfind("/player/", 0) == 0) mediaDelta(c.path);
         if (c.path == "/capture/state") {
             if (const auto* s = std::get_if<std::string>(&c.value))
                 asio::post(io_, [this, state = *s] {
@@ -278,7 +282,7 @@ void Controller::rebuild() {
     devices_.setDemand(deviceDemand(tree));
     PortTable ports = ports_;
     if (options_.lan) options_.lan->addPorts(ports);
-    auto result = buildPlan(tree, ports, ++generation_, options_.build, PlanResources{take_, samplerTable(), &fx_.rack()});
+    auto result = buildPlan(tree, ports, ++generation_, options_.build, PlanResources{take_, samplerTable(), &fx_.rack(), playerOutputs_});
     engine_.setPlan(std::move(result.plan));
     engine_.collectRetired();
 
@@ -438,6 +442,7 @@ void Controller::scheduleStats() {
         if (ec || stopped_) return;
         engine_.collectRetired();
         if (options_.lan) options_.lan->tick();
+        publishMedia(); // positions and memory
         const auto glitches = devices_.glitches();
         server_.publishNow({{"/system/cpu_load", std::round(engine_.cpuLoad() * 100.0) / 100.0},
                             {"/system/xruns", static_cast<std::int64_t>(glitches)}});

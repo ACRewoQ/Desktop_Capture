@@ -38,8 +38,8 @@
 | `/cue/volume_db` | float | rw | P S | -144 〜 12 | `0` | キュー音量 dB |
 | `/track/#/position` | int | ro | P | 1 〜 64 | `1` | 画面上の並び順（1 始まり、連番） |
 | `/track/#/channels` | int | rw | P | 1 / 2 | `2` | 1 = モノ、2 = ステレオ |
-| `/track/#/input/kind` | string | rw | P | none / device / process / lan / sampler | `"none"` | 入力の種類 |
-| `/track/#/input/source` | string | rw | P |  | `""` | 入力元（デバイス ID、実行ファイル名（大文字小文字は区別しない）、LAN は <相手の id>/<n>。sampler は "" = 全バンク、"1"〜"8" = そのバンクだけ） |
+| `/track/#/input/kind` | string | rw | P | none / device / process / lan / sampler / player | `"none"` | 入力の種類 |
+| `/track/#/input/source` | string | rw | P |  | `""` | 入力元（デバイス ID、実行ファイル名（大文字小文字は区別しない）、LAN は <相手の id>/<n>。sampler は "" = 全バンク、"1"〜"8" = そのバンクだけ。player は "1"〜"4"） |
 | `/track/#/input/channel` | int | rw | P | 1 〜 64 | `1` | デバイスの何チャンネル目から使うか |
 | `/track/#/input/state` | string | ro |  | none / ok / disconnected | `"none"` | 入力の接続状態 |
 | `/track/#/input/lan_buffer_ms` | float | rw | P | 0 〜 200 | `0` | LAN 入力の受信バッファ目標 ms（0 = 自動） |
@@ -240,6 +240,25 @@
 | `/lan/peers/#/manual` | bool | ro |  |  | `false` | 手動で追加した相手（mDNS で見つからない場合） |
 | `/lan/peers/#/stream/#/name` | string | ro |  |  | `""` | 相手の LAN 送信ストリームの表示名（接続中だけ） |
 | `/lan/peers/#/stream/#/active` | bool | ro |  |  | `false` | 相手のストリームに何かが出力している |
+| `/media_server/enabled` | bool | local | P |  | `false` | メディアクライアント（同じ PC）の連携APIを使う |
+| `/media_server/port` | int | local | P | 1024 〜 65535 | `47880` | 連携APIのポート（クライアントの「オプション」→「連携」と同じ値） |
+| `/media_server/memory_limit_mb` | int | local | P | 64 〜 8192 | `1024` | サーバの素材に使うメモリの上限 MB |
+| `/media_server/state` | string | ro |  | off / unreachable / signed_out / ok / error | `"off"` | 連携の状態（unreachable = クライアントが動いていない・連携がオフ、signed_out = ログインしていない） |
+| `/media_server/user` | string | ro |  |  | `""` | クライアントでログインしているユーザー |
+| `/media_server/server` | string | ro |  |  | `""` | クライアントがつないでいるサーバ |
+| `/media_server/error` | string | ro |  |  | `""` | 直前のエラー内容 |
+| `/media_server/memory_used_mb` | int | ro |  | 0 〜 9.22337e+18 | `0` | サーバの素材に使っているメモリ MB |
+| `/player/#/queue` | string | rw | P |  | `""` | 曲のリスト（JSON の配列。要素は {"location", "title", "artist", "duration_ms"}、location はファイルのパスか server:<root>/<path>。最大 1000 曲） |
+| `/player/#/repeat` | string | rw | P | off / one / all | `"off"` | リピート（なし / 1 曲 / 全曲） |
+| `/player/#/shuffle` | bool | rw | P |  | `false` | シャッフル |
+| `/player/#/state` | string | ro |  | stopped / buffering / playing / paused / waiting / error | `"stopped"` | 再生の状態（waiting = メディアクライアントが使えるようになるのを待っている） |
+| `/player/#/index` | int | ro |  | 0 〜 1000 | `0` | 再生中の曲（キューの何番目か、0 = なし） |
+| `/player/#/position_ms` | int | ro |  | 0 〜 9.22337e+18 | `0` | 再生位置 ms |
+| `/player/#/duration_ms` | int | ro |  | 0 〜 9.22337e+18 | `0` | 曲の長さ ms（0 = 不明） |
+| `/player/#/title` | string | ro |  |  | `""` | 曲名 |
+| `/player/#/artist` | string | ro |  |  | `""` | アーティスト |
+| `/player/#/error` | string | ro |  |  | `""` | 直前のエラー内容 |
+| `/player/#/underruns` | int | ro |  | 0 〜 9.22337e+18 | `0` | 読み込みが間に合わず無音になった回数 |
 | `/plugins/extra_dirs` | string | rw |  |  | `""` | 標準以外の VST3 フォルダー（; 区切り） |
 | `/plugins/scan/state` | string | ro |  | idle / scanning | `"idle"` | プラグインのスキャン状態 |
 | `/plugins/scan/progress` | float | ro |  | 0 〜 1 | `0` | スキャンの進み具合 |
@@ -327,6 +346,21 @@
 | `/plugins/scan` | rescan:bool? | nil | P3 | VST3 プラグインを探す（rescan = 前回の結果を使わずに全部） |
 | `/devices/refresh` | なし | nil | P2 | デバイス・プロセス一覧の更新 |
 | `/video/output/report` | output:string, state:string, detail:string? | nil | P3 | capd が出力（vcam / monitor）の状態をエンジンに知らせる（role = サービスの接続だけ） |
+| `/media_server/roots` | なし | string（JSON） | P5 | 保管場所の一覧（[{root, label}]） |
+| `/media_server/list` | root:string, path:string?, offset:int?, count:int? | string（JSON） | P5 | フォルダーの中身（{root, path, total, offset, items:[{name, folder, root, path, location?, size?, title?, artist?, album?, duration_ms?, width?, height?, thumb?}]}、1 回 200 件まで） |
+| `/media_server/search` | q:string, root:string?, limit:int? | string（JSON） | P5 | 名前とタグで探す（items は list と同じ形、最大 200 件） |
+| `/media_server/music` | group:string, key:string?, artist:string? | string（JSON） | P5 | 音楽のアーティスト・アルバム表示（クライアントの /library/music の返事を中継） |
+| `/media_server/thumb` | root:string, path:string | string（base64） | P5 | サムネイル（256px、1 枚 200 KB まで） |
+| `/media_server/check` | なし | nil | P5 | 連携の状態を今調べる |
+| `/player/#/play` | index:int? | nil | P5 | 再生（index はキューの何番目から。なし = 続きから） |
+| `/player/#/pause` | なし | nil | P5 | 一時停止 |
+| `/player/#/stop` | なし | nil | P5 | 停止 |
+| `/player/#/next` | なし | nil | P5 | 次の曲 |
+| `/player/#/prev` | なし | nil | P5 | 前の曲 |
+| `/player/#/seek` | ms:int | nil | P5 | 曲の中の位置へ移る |
+| `/player/#/enqueue` | items:string, at:int? | nil | P5 | キューに足す（items は queue と同じ JSON の配列か、location 1 つ。at は何番目の前か、なし = 最後） |
+| `/player/#/remove` | index:int | nil | P5 | キューから 1 曲消す |
+| `/player/#/clear` | なし | nil | P5 | キューを空にする（停止する） |
 | `/remote/pairing/start` | なし | string（6桁コード） | P3 | ペアリング受付開始（2 分、1 台つながるまで） |
 | `/remote/pairing/stop` | なし | nil | P3 | ペアリング受付終了 |
 | `/remote/unpair` | id:string | nil | P3 | ペアリングを取り消す（つながっていれば切断） |

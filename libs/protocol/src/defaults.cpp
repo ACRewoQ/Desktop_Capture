@@ -47,6 +47,7 @@ int listSize(const std::string& segment) {
     if (segment == "stream") return kMaxLanStreams; // /lan/stream/#
     if (segment == "bank") return kSamplerBanks;
     if (segment == "pad") return kSamplerPads;
+    if (segment == "player") return kPlayers;
     if (segment == "mix") return 1; // one video mix by default; more are added by lane B1
     return 0;
 }

@@ -179,6 +179,7 @@ std::string FakeMediaServer::handle(const std::string& request, bool& cut) {
             folderItems.push(std::move(e));
         }
         for (const auto& e : items.items()) folderItems.push(e);
+        if (!dir.empty() && folderItems.size() == 0) return jsonError(404, "not_found"); // no such folder
         out.set("root", Json::string(root));
         out.set("path", Json::string(dir));
         out.set("items", folderItems);

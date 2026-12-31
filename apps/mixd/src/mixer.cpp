@@ -1,5 +1,6 @@
 #include "mixer.hpp"
 
+#include "player.hpp"
 #include "recorder.hpp"
 
 #include <algorithm>
@@ -163,6 +164,8 @@ void Mixer::process(const MixPlan& plan, int frames, const float* const* inputs,
     if (plan.generation != generation_) adopt(plan);
     if (plan.take) recorded_.fill(false);
     sampler_.render(frames);
+    for (const auto& p : plan.players)
+        if (p) p->render(frames);
 
     const auto bytes = static_cast<std::size_t>(frames) * sizeof(float);
     for (int c = 0; c < 2; ++c) {
@@ -361,6 +364,21 @@ void Mixer::addDirectInputs(const StripPlan& s, float* const* x, int ch, int fra
                 const int from = std::min(s.inputChannel + c, pc - 1);
                 for (int i = 0; i < frames; ++i) x[c][i] += src[i * pc + from];
             }
+    }
+
+    // BGM player input
+    if (s.player >= 0 && plan.players[static_cast<std::size_t>(s.player)]) {
+        const auto& p = *plan.players[static_cast<std::size_t>(s.player)];
+        const float* pl = p.bus(0);
+        const float* pr = p.bus(1);
+        if (ch == 1) {
+            for (int i = 0; i < frames; ++i) x[0][i] += (pl[i] + pr[i]) * 0.5f;
+        } else {
+            for (int i = 0; i < frames; ++i) {
+                x[0][i] += pl[i];
+                x[1][i] += pr[i];
+            }
+        }
     }
 
     // sampler input
