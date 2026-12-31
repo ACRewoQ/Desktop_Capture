@@ -7,6 +7,9 @@
 
 #include "text_renderer.hpp"
 
+#include "dc/mediaclient/byte_source.hpp"
+#include "dc/mediaclient/mf_byte_stream.hpp"
+
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -68,7 +71,21 @@ std::vector<CameraEntry> enumerateCameras() {
 struct OpenError {
     std::string state;
     std::string message;
+    int retryMs = 2000;
 };
+
+// Server videos up to this size are read whole once and looped from memory; larger ones are read in
+// pieces (Range requests) as they play.
+constexpr std::uint64_t kWholeVideoMaxBytes = 256ull * 1024 * 1024;
+
+std::wstring extensionHint(const std::string& location) {
+    const auto name = mediaclient::locationFileName(location);
+    const auto dot = name.rfind('.');
+    std::wstring hint = L"video";
+    if (dot != std::string::npos)
+        for (char c : name.substr(dot)) hint.push_back(static_cast<wchar_t>(static_cast<unsigned char>(c)));
+    return hint;
+}
 
 class MfSource final : public VideoSource {
 public:
@@ -79,6 +96,10 @@ public:
 
     ~MfSource() override {
         stop_ = true;
+        {
+            std::lock_guard lock(mutex_);
+            if (bytes_) bytes_->cancel(); // a Range request in progress ends now
+        }
         if (thread_.joinable()) thread_.join();
     }
 
@@ -177,9 +198,10 @@ private:
                 reader = open();
             } catch (const OpenError& e) {
                 setStatus({e.state, e.state == "error" ? e.message : std::string(), 0, 0});
-                if (!sleepFor(2000)) break;
+                if (!sleepFor(e.retryMs)) break;
                 continue;
             }
+            serverFailures_ = 0;
             readLoop(reader.Get());
             reader.Reset();
             if (!stop_) {
@@ -215,6 +237,12 @@ private:
                 ComPtr<IMFMediaSource> source = activateCamera();
                 hr = MFCreateSourceReaderFromMediaSource(source.Get(), attrs.Get(), &reader);
                 if (FAILED(hr)) source->Shutdown();
+            } else if (mediaclient::isServerLocation(cfg_.file)) {
+                ComPtr<IMFMediaSource> source = openServerFile();
+                hr = MFCreateSourceReaderFromMediaSource(source.Get(), attrs.Get(), &reader);
+                if (FAILED(hr)) source->Shutdown();
+                std::lock_guard lock(mutex_);
+                name_ = cfg_.file;
             } else {
                 if (cfg_.file.empty()) throw OpenError{"error", "no file chosen"};
                 if (GetFileAttributesW(widen(cfg_.file).c_str()) == INVALID_FILE_ATTRIBUTES)
@@ -230,6 +258,60 @@ private:
         }
         throw OpenError{"error", camera_ ? "the camera does not deliver a usable video format"
                                          : "cannot decode " + cfg_.file};
+    }
+
+    // A file of the media client's server: the bytes come through our own IMFByteStream (Range requests,
+    // memory only; Media Foundation's http reader would keep a copy in the WinINet cache on the disk).
+    // While the client is not reachable or not signed in, tries again later, waiting longer each time.
+    ComPtr<IMFMediaSource> openServerFile() {
+        const auto loc = mediaclient::parseLocation(cfg_.file);
+        if (!loc) throw OpenError{"error", "bad server location " + cfg_.file, 60000};
+        if (cfg_.serverPort == 0) throw OpenError{"error", "media server link is off", 60000};
+        std::shared_ptr<mediaclient::ByteSource> bytes;
+        {
+            std::lock_guard lock(mutex_);
+            bytes = bytes_;
+        }
+        if (!bytes) {
+            const mediaclient::MediaClient client(cfg_.serverPort);
+            mediaclient::Outcome o;
+            auto server = mediaclient::ServerSource::open(client, *loc, &o);
+            if (!server) serverFailed(o);
+            if (server->size() <= kWholeVideoMaxBytes) {
+                auto data = std::make_shared<std::string>();
+                mediaclient::MemoryLease lease;
+                o = mediaclient::readWholeFile(client, *loc, kWholeVideoMaxBytes, *data, lease, &stop_);
+                if (o.ok()) {
+                    bytes = std::make_shared<mediaclient::MemorySource>(data);
+                    wholeLease_ = std::move(lease);
+                } else if (o.kind != mediaclient::Outcome::Kind::Error) {
+                    serverFailed(o);
+                }
+                // over the memory limit (Error): play it in pieces instead
+            }
+            if (!bytes) bytes = std::shared_ptr<mediaclient::ByteSource>(std::move(server));
+            std::lock_guard lock(mutex_);
+            bytes_ = bytes;
+        }
+        ComPtr<IMFByteStream> stream;
+        stream.Attach(mediaclient::createMfByteStream(bytes));
+        std::string err;
+        ComPtr<IMFMediaSource> source;
+        source.Attach(mediaclient::createMfMediaSource(stream.Get(), extensionHint(cfg_.file), &err));
+        if (!source) throw OpenError{"error", "cannot decode " + cfg_.file + ": " + err, 30000};
+        return source;
+    }
+
+    [[noreturn]] void serverFailed(const mediaclient::Outcome& o) {
+        using K = mediaclient::Outcome::Kind;
+        const int wait = std::min(5000 << std::min(serverFailures_++, 6), 300000); // 5 s ... 5 min
+        switch (o.kind) {
+            case K::NotFound: throw OpenError{"error", "not found on the server: " + cfg_.file, 60000};
+            case K::Forbidden: throw OpenError{"error", "no permission on the server: " + cfg_.file, 60000};
+            case K::SignedOut: throw OpenError{"error", "media client is not signed in", wait};
+            case K::Unreachable: throw OpenError{"error", "media client not reachable", wait};
+            default: throw OpenError{"error", "cannot read " + cfg_.file + ": " + o.message, wait};
+        }
     }
 
     ComPtr<IMFMediaSource> activateCamera() {
@@ -383,8 +465,11 @@ private:
     std::atomic<bool> stop_{false};
     std::atomic<std::uint64_t> reopens_{0};
     std::atomic<bool> gpu_{false};
+    int serverFailures_ = 0;                // reader thread: server opens that failed in a row
+    mediaclient::MemoryLease wholeLease_;   // reader thread: the memory of a whole server video
 
     mutable std::mutex mutex_;  // guards the fields below
+    std::shared_ptr<mediaclient::ByteSource> bytes_;  // a server file's bytes, kept across reopens
     ComPtr<IMFSample> pending_;
     int frameW_ = 0, frameH_ = 0;
     LONG stride_ = 0;

@@ -181,7 +181,7 @@
 | `/video/source/#/camera/width` | int | rw | P | 0 〜 7680 | `0` | 取り込み解像度の幅（0 = 自動：1920×1080 以下で最大のもの） |
 | `/video/source/#/camera/height` | int | rw | P | 0 〜 4320 | `0` | 取り込み解像度の高さ（0 = 自動） |
 | `/video/source/#/camera/fps` | int | rw | P | 0 〜 240 | `0` | 取り込みフレームレート（0 = 自動：60 以下で最大） |
-| `/video/source/#/file` | string | rw | P |  | `""` | ファイルのパス（image / media） |
+| `/video/source/#/file` | string | rw | P |  | `""` | ファイルのパスか server:<root>/<path>（image / media。サーバの動画は 256 MB までメモリに丸ごと読んでループ、それより大きいものは少しずつ読む） |
 | `/video/source/#/media/loop` | bool | rw | P |  | `true` | 動画を繰り返す |
 | `/video/source/#/text/content` | string | rw | P |  | `""` | 表示する文字（改行可） |
 | `/video/source/#/text/font` | string | rw | P |  | `"Yu Gothic UI"` | フォント名 |

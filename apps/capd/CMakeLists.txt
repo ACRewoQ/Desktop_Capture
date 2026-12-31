@@ -15,7 +15,7 @@ add_library(capd_core STATIC
     src/lan_stream.cpp
     src/avsync.cpp)
 target_include_directories(capd_core PUBLIC src)
-target_link_libraries(capd_core PUBLIC dc::protocol dc::control dc::lanmedia dc::shmaudio dc::clocksync dc_ffmpeg Threads::Threads)
+target_link_libraries(capd_core PUBLIC dc::protocol dc::control dc::mediaclient dc::lanmedia dc::shmaudio dc::clocksync dc_ffmpeg Threads::Threads)
 if(WIN32)
     target_sources(capd_core PRIVATE
         src/d3d.cpp

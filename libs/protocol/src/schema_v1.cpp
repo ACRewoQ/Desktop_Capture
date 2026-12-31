@@ -241,7 +241,7 @@ Schema buildV1() {
         sc.add(i(src + "/camera/width", 0, 7680, 0, "取り込み解像度の幅（0 = 自動：1920×1080 以下で最大のもの）"));
         sc.add(i(src + "/camera/height", 0, 4320, 0, "取り込み解像度の高さ（0 = 自動）"));
         sc.add(i(src + "/camera/fps", 0, 240, 0, "取り込みフレームレート（0 = 自動：60 以下で最大）"));
-        sc.add(s(src + "/file", "", "ファイルのパス（image / media）"));
+        sc.add(s(src + "/file", "", "ファイルのパスか server:<root>/<path>（image / media。サーバの動画は 256 MB までメモリに丸ごと読んでループ、それより大きいものは少しずつ読む）"));
         sc.add(b(src + "/media/loop", true, "動画を繰り返す"));
         sc.add(s(src + "/text/content", "", "表示する文字（改行可）"));
         sc.add(s(src + "/text/font", "Yu Gothic UI", "フォント名"));

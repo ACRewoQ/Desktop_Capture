@@ -37,7 +37,8 @@ struct SourceConfig {
     std::string windowMatch = "title";  // title (exe + title) | exe
     std::string cameraId, cameraName;
     int cameraWidth = 0, cameraHeight = 0, cameraFps = 0;
-    std::string file;
+    std::string file;               // a path, or server:<root>/<path> (the media client's files)
+    std::uint16_t serverPort = 0;   // server files: the media client's port; 0 = the link is off
     bool mediaLoop = true;
     TextStyle text;
     std::uint32_t color = 0xFF000000;

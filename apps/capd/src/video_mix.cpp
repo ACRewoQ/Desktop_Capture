@@ -6,6 +6,7 @@
 #include "video_config.hpp"
 #include "video_source.hpp"
 
+#include "dc/mediaclient/media_client.hpp"
 #include "dc/shmaudio/clock.hpp"
 
 #include <avrt.h>
@@ -777,6 +778,9 @@ VideoEngine::~VideoEngine() {
 }
 
 void VideoEngine::update(const proto::ParamTree& tree) {
+    // server videos and images share the memory limit set for the media server (per process)
+    const auto limitMb = std::clamp<std::int64_t>(tree.getAs<std::int64_t>("/media_server/memory_limit_mb").value_or(1024), 64, 8192);
+    mediaclient::MemoryBudget::instance().setLimit(static_cast<std::uint64_t>(limitMb) * 1024 * 1024);
     auto cfg = videoConfigFromTree(tree);
     auto& s = *impl_->shared;
     std::lock_guard lock(s.mutex);

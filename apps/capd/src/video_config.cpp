@@ -1,5 +1,6 @@
 #include "video_config.hpp"
 
+#include "dc/mediaclient/media_client.hpp"
 #include "dc/protocol/video.hpp"
 
 #include <algorithm>
@@ -33,6 +34,8 @@ struct Reader {
 
 VideoConfig videoConfigFromTree(const proto::ParamTree& tree) {
     VideoConfig cfg;
+    const bool linkOn = tree.getAs<bool>("/media_server/enabled").value_or(false);
+    const auto linkPort = tree.getAs<std::int64_t>("/media_server/port").value_or(mediaclient::kDefaultPort);
     for (int id : proto::videoSources(tree)) {
         SourceConfig s;
         s.id = id;
@@ -51,6 +54,8 @@ VideoConfig videoConfigFromTree(const proto::ParamTree& tree) {
         r.integer("/camera/fps", s.cameraFps);
         r.str("/file", s.file);
         r.boolean("/media/loop", s.mediaLoop);
+        if (mediaclient::isServerLocation(s.file) && linkOn && linkPort > 0 && linkPort < 65536)
+            s.serverPort = static_cast<std::uint16_t>(linkPort);
         r.str("/text/content", s.text.content);
         r.str("/text/font", s.text.font);
         r.integer("/text/size", s.text.size);
