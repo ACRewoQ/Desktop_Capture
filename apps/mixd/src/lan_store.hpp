@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,8 @@ public:
     // Adds or replaces the entry with the same id. Returns the new token.
     std::string addPaired(const std::string& id, const std::string& name, proto::ClientRole role);
     bool removePaired(const std::string& id);
+    // Removes the entries the predicate selects (one save). Returns how many.
+    int removePairedIf(const std::function<bool(const PairedClient&)>& which);
 
     // Tokens this engine was given by other engines (peer id -> token).
     const std::map<std::string, std::string>& peerTokens() const { return peerTokens_; }

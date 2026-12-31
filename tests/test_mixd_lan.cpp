@@ -439,6 +439,31 @@ TEST_CASE("pairing: LAN clients need a code once, then their token", "[mixd][lan
         control::ControlClient c(o2);
         CHECK_FALSE(c.connect(2s, &err));
     }
+    CHECK(waitFor(*ca, [](const proto::ParamTree& t) { return !t.contains("/remote/paired/1/id"); }));
+
+    // The same controller pairing again under new ids (its settings were lost): its old offline entry
+    // goes, so the list does not grow. Another controller's entry stays.
+    auto pairAs = [&](const std::string& id, const std::string& name) {
+        const auto c2 = std::get<std::string>(ca->call("/remote/pairing/start").get().value);
+        auto o2 = o;
+        o2.clientId = id;
+        o2.clientName = name;
+        o2.pairCode = c2;
+        control::ControlClient c(o2);
+        REQUIRE(c.connect(2s, &err));
+    };
+    pairAs("tab-1", "TABLET");
+    pairAs("pc-1", "LAPTOP");
+    pairAs("tab-2", "TABLET");
+    CHECK(waitFor(*ca, [](const proto::ParamTree& t) {
+        return str(t, "/remote/paired/1/id") == "pc-1" && str(t, "/remote/paired/2/id") == "tab-2" &&
+               !t.contains("/remote/paired/3/id") && t.getAs<bool>("/remote/paired/2/online") == false;
+    }));
+    // all offline controllers at once
+    auto n = ca->call("/remote/unpair_offline").get();
+    REQUIRE(n.code == proto::ErrorCode::Ok);
+    CHECK(std::get<std::int64_t>(n.value) == 2);
+    CHECK(waitFor(*ca, [](const proto::ParamTree& t) { return !t.contains("/remote/paired/1/id"); }));
 
     // a peer engine pairs the same way, through /lan/peers/pair, and then holds a link
     Rig b("0.0.0.0");

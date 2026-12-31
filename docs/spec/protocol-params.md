@@ -329,6 +329,7 @@
 | `/remote/pairing/start` | なし | string（6桁コード） | P3 | ペアリング受付開始（2 分、1 台つながるまで） |
 | `/remote/pairing/stop` | なし | nil | P3 | ペアリング受付終了 |
 | `/remote/unpair` | id:string | nil | P3 | ペアリングを取り消す（つながっていれば切断） |
+| `/remote/unpair_offline` | なし | int（取り消した数） | P5 | 今つながっていないリモコンのペアリングをまとめて取り消す |
 | `/lan/subscribe` | stream:string, port:int | int（購読番号） | P3 | ストリームを受け取る。送り先は接続元の IP の port。接続が切れると自動で解除 |
 | `/lan/unsubscribe` | id:int | nil | P3 | 購読をやめる |
 | `/lan/peers/pair` | id:string, code:string | nil | P3 | 相手の PC に表示された 6 桁コードでペアリングする |

@@ -128,6 +128,7 @@ void LanService::start(control::ControlServer& server, std::uint16_t controlPort
     server.registerMethod("/remote/pairing/start", [this](CallContext& c) { return pairingStart(c); });
     server.registerMethod("/remote/pairing/stop", [this](CallContext& c) { return pairingStop(c); });
     server.registerMethod("/remote/unpair", [this](CallContext& c) { return unpair(c); });
+    server.registerMethod("/remote/unpair_offline", [this](CallContext& c) { return unpairOffline(c); });
     server.registerMethod("/lan/peers/pair", [this](CallContext& c) { return peerPair(c); });
     server.registerMethod("/lan/peers/forget", [this](CallContext& c) { return peerForget(c); });
     server.registerMethod("/lan/peers/add", [this](CallContext& c) { return peerAdd(c); });
@@ -217,7 +218,26 @@ control::AuthDecision LanService::authorize(const Hello& hello, const control::C
     switch (pairing_.check(hello.pairCode, now)) {
     case PairingWindow::Check::Ok:
         d.allowed = true;
+        if (hello.role == ClientRole::Remote && !hello.clientName.empty()) {
+            // The same controller pairing again under a new id (its settings were lost or it runs as
+            // another user): its old entries are of no use, unless one of them is connected right now.
+            const auto online = onlineClientIds();
+            store_.removePairedIf([&](const PairedClient& p) {
+                return p.role == ClientRole::Remote && p.name == hello.clientName && p.id != hello.clientId &&
+                       !online.count(p.id);
+            });
+        }
         d.token = store_.addPaired(hello.clientId, hello.clientName, hello.role);
+        if (store_.paired().size() > static_cast<std::size_t>(kMaxPairedClients)) {
+            // full: forget the oldest controllers that are not connected (the list is in pairing order)
+            const auto online = onlineClientIds();
+            std::size_t excess = store_.paired().size() - static_cast<std::size_t>(kMaxPairedClients);
+            store_.removePairedIf([&](const PairedClient& p) {
+                if (excess == 0 || p.role != ClientRole::Remote || online.count(p.id) || p.id == hello.clientId) return false;
+                --excess;
+                return true;
+            });
+        }
         if (opts_.verbose) std::cout << "LAN: paired with " << hello.clientName << " (" << hello.clientId << ")" << std::endl;
         break;
     case PairingWindow::Check::Wrong: d.message = "wrong pairing code"; break;
@@ -252,11 +272,27 @@ Result LanService::unpair(CallContext& ctx) {
     return {};
 }
 
-void LanService::publishPaired() {
-    if (!server_) return;
+std::set<std::string> LanService::onlineClientIds() const {
     std::set<std::string> online;
+    if (!server_) return online;
     for (const auto& c : server_->clients())
         if (!c.clientId.empty()) online.insert(c.clientId);
+    return online;
+}
+
+Result LanService::unpairOffline(CallContext&) {
+    const auto online = onlineClientIds();
+    const int n = store_.removePairedIf(
+        [&](const PairedClient& p) { return p.role == ClientRole::Remote && !online.count(p.id); });
+    publishPaired();
+    Result r;
+    r.value = std::int64_t{n};
+    return r;
+}
+
+void LanService::publishPaired() {
+    if (!server_) return;
+    const auto online = onlineClientIds();
     std::vector<Change> c;
     int i = 0;
     for (const auto& p : store_.paired()) {

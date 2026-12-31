@@ -82,7 +82,7 @@ float のパラメーターへ int を送ってもよく、エンジンは float
 | LAN 送信ストリーム（音声） | 8（`/lan/stream/1`〜`8`、出力先 `lan/1`〜`lan/8`） |
 | 購読 | 32（`/lan/sub/#`） |
 | 相手の PC の一覧 | 16（`/lan/peers/#`） |
-| ペアリング済みの相手 | 16（`/remote/paired/#`） |
+| ペアリング済みの相手 | 64（`/remote/paired/#`。超えると古い未接続のリモコンから消す） |
 | ホットキー・MIDI の割り当て | 128（`/control/binding/#`、固定 ID） |
 | MIDI 入力機器 | 16（`/control/midi/device/#`） |
 | プロファイルの一覧 | 64（`/profile/list/#`） |
@@ -238,6 +238,7 @@ S: Snapshot{rev=120, params={...全パラメーター...}}
 | `/video/output/report` | `output`:str（`vcam` / `monitor`）, `state`:str, `detail`:str? | nil | P3 | capd から映像出力の状態を知らせる（5.4.4）。role = サービス以外は `unauthorized` |
 | `/remote/pairing/start` / `stop` | なし | str（6 桁）/ nil | P3 | ペアリング受付（8 章） |
 | `/remote/unpair` | `id`:str | nil | P3 | ペアリングの取り消し。つながっていれば切断する |
+| `/remote/unpair_offline` | なし | int | P5 | 今つながっていないリモコン（role remote）のペアリングをまとめて取り消す。取り消した数を返す |
 | `/lan/subscribe` / `unsubscribe` | `stream`:str, `port`:int / `id`:int | int（購読番号）/ nil | P3 | ストリームの購読（10 章） |
 | `/lan/peers/pair` | `id`:str, `code`:str | nil | P3 | 相手の PC とペアリングする（8 章） |
 | `/lan/peers/forget` / `add` | `id`:str / `address`:str | nil | P3 | 相手の記録を消す / IP アドレスで手動追加 |
@@ -572,6 +573,7 @@ CC は 0〜127、ピッチベンドは 0〜16383 を 0〜1 として扱います
 3. コードが合えば、エンジンはトークン（128 ビットの乱数を 16 進 32 文字）を作って `Welcome.token` で返し、`client_id`・名前・role と一緒に保存して `/remote/paired/#` に載せます。つなぐ側はトークンを保存し、以後は `Hello.token` で接続します。
 4. コードが違うと `unauthorized` で切断します。5 回間違えると受付を終わります。
 5. `/remote/unpair` で取り消すと、そのトークンは使えなくなり、つながっていれば切断します。つなぐ側の相手一覧では `refused` になります。
+6. リモコンが別の `client_id` でペアリングし直したとき（設定が消えた、別のユーザーで動かした）、同じ名前で今つながっていない古いリモコンの登録は自動で消えます。登録が 64 を超えたら、古い未接続のリモコンから消します。
 
 ローカル UI と capd はループバック接続なのでペアリング不要です。制御の TCP は暗号化しません（個人用の LAN での利用が前提）。
 

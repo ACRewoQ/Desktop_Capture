@@ -193,7 +193,24 @@ Item {
                 value: (rate.value / 1000) + " kHz"
             }
 
+            SettingSection { text: "この画面" }
+            SettingRow {
+                label: "フェーダーの精密操作"
+                note: "フェーダーを長押ししてから動かすと、ゆっくり動きます（この端末だけの設定）"
+                controlWidth: 100
+                PlainSwitch {
+                    objectName: "fineFaderSwitch"
+                    checked: typeof uiPrefs !== "undefined" && uiPrefs.fineFader
+                    onToggled: (on) => { if (typeof uiPrefs !== "undefined") uiPrefs.fineFader = on }
+                }
+            }
+
             SettingSection { text: "接続" }
+            InfoRow {
+                objectName: "appVersion"
+                label: "このアプリ"
+                value: "dc-ui " + Qt.application.version
+            }
             InfoRow {
                 label: "エンジン"
                 value: (connection.serverName || "—") + "  " + (version.value || "")

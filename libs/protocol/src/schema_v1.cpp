@@ -430,6 +430,7 @@ Schema buildV1() {
     sc.addMethod({"/remote/pairing/start", "", "string（6桁コード）", "ペアリング受付開始（2 分、1 台つながるまで）", "P3"});
     sc.addMethod({"/remote/pairing/stop", "", "nil", "ペアリング受付終了", "P3"});
     sc.addMethod({"/remote/unpair", "id:string", "nil", "ペアリングを取り消す（つながっていれば切断）", "P3"});
+    sc.addMethod({"/remote/unpair_offline", "", "int（取り消した数）", "今つながっていないリモコンのペアリングをまとめて取り消す", "P5"});
     sc.addMethod({"/lan/subscribe", "stream:string, port:int", "int（購読番号）",
                   "ストリームを受け取る。送り先は接続元の IP の port。接続が切れると自動で解除", "P3"});
     sc.addMethod({"/lan/unsubscribe", "id:int", "nil", "購読をやめる", "P3"});

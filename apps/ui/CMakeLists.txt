@@ -38,6 +38,8 @@ add_library(dc_ui_core STATIC
     src/selftest.hpp
     src/strip_model.cpp
     src/strip_model.hpp
+    src/ui_prefs.cpp
+    src/ui_prefs.hpp
 )
 add_library(dc::ui_core ALIAS dc_ui_core)
 set_target_properties(dc_ui_core PROPERTIES AUTOMOC ON)
@@ -136,6 +138,7 @@ set(DC_UI_QML
     SizePick.qml
     SegmentTabs.qml
     ColorSheet.qml
+    PlainSwitch.qml
 )
 list(TRANSFORM DC_UI_QML PREPEND qml/ OUTPUT_VARIABLE DC_UI_QML_FILES)
 # Served next to the module's qmldir (qrc:/DcUi/Main.qml), so that the Theme singleton resolves.

@@ -3,13 +3,14 @@ import QtQuick
 // Touch fader built from plain items. Dragging anywhere on it moves the value relative to where the
 // finger went down (no jump), so several fingers can each hold one fader. Double tap resets to 0 dB.
 // Fine mode: hold the finger still for a moment before moving, and the fader follows at a fifth of the
-// speed until it is let go (the thumb turns orange).
+// speed until it is let go (the thumb turns orange). Settings can turn fine mode off (uiPrefs.fineFader).
 Item {
     id: root
 
     property real position: 0          // 0..1, from the model
     property real zeroDbPosition: 0.833
     property real fineFactor: 0.2
+    property bool fineEnabled: typeof uiPrefs === "undefined" || uiPrefs.fineFader
     readonly property bool held: drag.active
     readonly property bool fine: drag.fine || (hold.fineArmed && hold.pressed)
 
@@ -64,7 +65,7 @@ Item {
         property bool fineArmed: false
         longPressThreshold: 0.6
         onTapped: if (tapCount === 2) root.moved(root.zeroDbPosition)
-        onLongPressed: fineArmed = true
+        onLongPressed: fineArmed = root.fineEnabled
         onPressedChanged: if (pressed) fineArmed = false
     }
 }
