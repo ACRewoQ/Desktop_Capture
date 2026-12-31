@@ -318,6 +318,14 @@ BindingCheck checkBinding(const ParamTree& tree, const Binding& b, const Schema&
         if (!tree.contains("/video/mix/" + b.target + "/name")) return invalid("その映像ミックスがない");
         return {"ok", {}};
     }
+    if (a == "player") {
+        const auto n = toInt(b.target);
+        if (!n || *n < 1 || *n > kPlayers) return invalid("プレーヤーは 1〜4");
+        static const char* const kOps[] = {"toggle", "play", "pause", "stop", "next", "prev"};
+        for (const char* op : kOps)
+            if (b.value == op) return {"ok", {}};
+        return invalid("値は toggle・play・pause・stop・next・prev");
+    }
     if (a == "snapshot") {
         const auto n = toInt(b.target);
         if (!n || *n < 1 || *n > kMaxSnapshots) return invalid("スナップショットは 1〜64");

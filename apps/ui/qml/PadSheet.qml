@@ -37,23 +37,45 @@ Sheet {
     SettingSection { text: "音"; topPadding: 0 }
     SettingRow {
         label: "ファイル"
-        note: "エンジンの PC のパス。WAV・FLAC・MP3・Ogg、10 分まで"
+        note: "エンジンの PC のパスかサーバのファイル。WAV・FLAC・MP3・Ogg、10 分まで（サーバは 64 MB まで）"
         ParamText { objectName: "padFile"; path: root.base ? root.base + "/file" : ""; title: "音声ファイルのパス"; emptyText: "空" }
     }
-    MenuButton {
-        objectName: "padFromLibrary"
-        width: root.contentWidth
-        height: Theme.touch
-        fontSize: 15
-        label: "ライブラリから選ぶ…"
-        onTapped: root.libraryWanted(root.bank, root.pad)
+    Row {
+        spacing: 8
+        MenuButton {
+            objectName: "padFromLibrary"
+            width: (root.contentWidth - 8) / 2
+            height: Theme.touch
+            fontSize: 15
+            label: "ライブラリから選ぶ…"
+            onTapped: root.libraryWanted(root.bank, root.pad)
+        }
+        MenuButton {
+            objectName: "padFromServer"
+            width: (root.contentWidth - 8) / 2
+            height: Theme.touch
+            fontSize: 15
+            label: "サーバから選ぶ…"
+            onTapped: {
+                const b = root.base
+                Sheets.server.open({ title: "バンク " + root.bank + " のパッド " + root.pad + " の音", roots: ["music", "files"],
+                                     exts: Media.sampleExts },
+                                   items => {
+                                       const ch = {}
+                                       ch[b + "/file"] = items[0].location
+                                       ch[b + "/name"] = ""
+                                       params.setMany(ch)
+                                   })
+            }
+        }
     }
     InfoRow {
         label: "状態"
         value: state_.value === "ready" ? "使えます（" + root.durationText(duration_.value) + "）"
-             : state_.value === "loading" ? "読み込み中…" : state_.value === "error" ? "読めません" : "空"
-        valueColor: state_.value === "ready" ? Theme.ok : state_.value === "error" ? Theme.mute : Theme.subText
-        note: state_.value === "error" ? error_.value : ""
+             : state_.value === "loading" ? "読み込み中…" : state_.value === "error" ? "読めません"
+             : state_.value === "waiting" ? "メディアクライアント待ち" : "空"
+        valueColor: state_.value === "ready" ? Theme.ok : state_.value === "error" ? Theme.mute : state_.value === "waiting" ? Theme.warn : Theme.subText
+        note: state_.value === "error" || state_.value === "waiting" ? error_.value : ""
     }
     SettingRow {
         label: "押したとき"

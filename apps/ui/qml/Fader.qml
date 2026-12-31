@@ -10,7 +10,7 @@ Item {
     property real position: 0          // 0..1, from the model
     property real zeroDbPosition: 0.833
     property real fineFactor: 0.2
-    property bool fineEnabled: typeof uiPrefs === "undefined" || uiPrefs.fineFader
+    property bool fineEnabled: typeof uiPrefs === "undefined" || !uiPrefs || uiPrefs.fineFader
     readonly property bool held: drag.active
     readonly property bool fine: drag.fine || (hold.fineArmed && hold.pressed)
 

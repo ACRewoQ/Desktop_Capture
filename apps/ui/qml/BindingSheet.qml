@@ -181,6 +181,28 @@ Sheet {
         }
     }
     SettingRow {
+        visible: root.mode === "player"
+        label: "プレーヤー"
+        controlWidth: 300
+        MenuButton {
+            width: parent.width; height: Theme.touch; fontSize: 14
+            label: "プレーヤー " + target_.value
+            onTapped: root.pick("プレーヤー", [1, 2, 3, 4].map(n => ({ label: "プレーヤー " + n, value: n, selected: Number(target_.value) === n })),
+                                v => target_.set(String(v)))
+        }
+    }
+    SettingRow {
+        visible: root.mode === "player"
+        label: "操作"
+        controlWidth: 300
+        MenuButton {
+            width: parent.width; height: Theme.touch; fontSize: 14
+            label: Bindings.playerOps[value_.value] || "未設定"
+            onTapped: root.pick("操作", Object.keys(Bindings.playerOps).map(k => ({ label: Bindings.playerOps[k], value: k, selected: value_.value === k })),
+                                v => value_.set(v))
+        }
+    }
+    SettingRow {
         visible: root.mode === "snapshot"
         label: "スナップショット"
         controlWidth: 300

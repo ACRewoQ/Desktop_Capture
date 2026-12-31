@@ -279,9 +279,9 @@
 | `/remote/paired/#/online` | bool | ro |  |  | `false` | 今つながっている |
 | `/control/binding/#/trigger` | string | rw |  |  | `""` | きっかけ。key:<修飾+キー>（例 key:ctrl+shift+f9）、midi:note/<ch>/<n>・midi:cc/<ch>/<n>・midi:pc/<ch>/<n>・midi:pb/<ch>（ch 1〜16、n 0〜127）。"" = 未設定 |
 | `/control/binding/#/device` | string | rw |  |  | `""` | MIDI 機器名（/control/midi/device/#/name。"" = どの機器でも） |
-| `/control/binding/#/action` | string | rw |  | none / record_toggle / record_start / record_stop / recorder_toggle / pad / pad_stop / take / toggle / set / step / param / snapshot | `"none"` | 動作（protocol.md 5.9） |
-| `/control/binding/#/target` | string | rw |  |  | `""` | 動作の対象。pad は <パッド> か <バンク>/<パッド>、pad_stop は ""（全バンク）か <バンク>、take は <ミックス>、snapshot は <スナップショット>、toggle・set・step・param はパラメーターのパス |
-| `/control/binding/#/value` | string | rw |  |  | `""` | set の値、step の増減（例 -1.5） |
+| `/control/binding/#/action` | string | rw |  | none / record_toggle / record_start / record_stop / recorder_toggle / pad / pad_stop / take / toggle / set / step / param / snapshot / player | `"none"` | 動作（protocol.md 5.9） |
+| `/control/binding/#/target` | string | rw |  |  | `""` | 動作の対象。pad は <パッド> か <バンク>/<パッド>、pad_stop は ""（全バンク）か <バンク>、take は <ミックス>、snapshot は <スナップショット>、player は <プレーヤー 1〜4>、toggle・set・step・param はパラメーターのパス |
+| `/control/binding/#/value` | string | rw |  |  | `""` | set の値、step の増減（例 -1.5）、player の操作（toggle / play / pause / stop / next / prev） |
 | `/control/binding/#/enabled` | bool | rw |  |  | `true` | 有効 |
 | `/control/binding/#/state` | string | ro |  | ok / off / invalid / conflict / unsupported | `"off"` | ok = 使える、off = 無効か未設定、invalid = きっかけ・対象・値が正しくない、conflict = 他のアプリが同じホットキーを使用中、unsupported = この PC では使えない |
 | `/control/binding/#/error` | string | ro |  |  | `""` | invalid などの理由 |

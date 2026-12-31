@@ -19,6 +19,11 @@ Item {
     Param { id: scanProgress; path: "/plugins/scan/progress" }
     Param { id: scanCurrent; path: "/plugins/scan/current" }
     Param { id: extraDirs; path: "/plugins/extra_dirs" }
+    Param { id: mediaState; path: "/media_server/state" }
+    Param { id: mediaUser; path: "/media_server/user" }
+    Param { id: mediaServer; path: "/media_server/server" }
+    Param { id: mediaError; path: "/media_server/error" }
+    Param { id: mediaUsed; path: "/media_server/memory_used_mb" }
 
     function outputName(id) {
         for (let i = 0; i < outputs.count; ++i) {
@@ -168,6 +173,59 @@ Item {
                 }
             }
 
+            SettingSection { text: "メディアサーバ" }
+            SettingRow {
+                label: "メディアクライアントと連携する"
+                note: "サーバの曲・動画・画像を使います。クライアントの「連携」もオンに" + (connection.remote ? "（エンジンの PC でだけ変えられます）" : "")
+                controlWidth: 100
+                ParamSwitch { objectName: "mediaEnabled"; path: "/media_server/enabled" }
+            }
+            SettingRow {
+                label: "ポート"
+                note: "クライアントの「連携」と同じ番号（ふつうは 47880）"
+                controlWidth: 160
+                ParamNumber { path: "/media_server/port"; title: "連携のポート"; decimals: 0 }
+            }
+            SettingRow {
+                label: "メモリの上限"
+                note: "サーバのファイルはストレージに保存せず、メモリだけに読みます（ミキサーと映像でそれぞれこの量まで）。今 "
+                      + Number(mediaUsed.value || 0) + " MB"
+                controlWidth: 160
+                ParamNumber { path: "/media_server/memory_limit_mb"; title: "メモリの上限"; unit: "MB"; decimals: 0 }
+            }
+            InfoRow {
+                label: "連携の状態"
+                value: Media.stateText(mediaState.value)
+                valueColor: Media.stateColor(mediaState.value)
+                note: mediaState.value === "ok" ? [mediaUser.value, mediaServer.value].filter(s => s).join(" · ")
+                    : mediaState.value === "off" ? "" : mediaError.value
+            }
+            MenuButton {
+                objectName: "mediaCheck"
+                width: parent.width
+                height: Theme.touch
+                fontSize: 15
+                visible: mediaState.value !== "off"
+                label: "今の状態を調べる"
+                onTapped: params.call("/media_server/check")
+            }
+            Item { width: 1; height: 8 }
+            Row {
+                spacing: 8
+                Repeater {
+                    model: 4
+                    MenuButton {
+                        required property int index
+                        objectName: "openPlayer_" + (index + 1)
+                        width: (column.width - 3 * 8) / 4
+                        height: Theme.touch
+                        fontSize: 14
+                        label: "プレーヤー " + (index + 1) + "…"
+                        onTapped: Sheets.player.open(index + 1)
+                    }
+                }
+            }
+
             SettingSection { text: "状態" }
             InfoRow {
                 label: "使用中のクロック"
@@ -200,8 +258,8 @@ Item {
                 controlWidth: 100
                 PlainSwitch {
                     objectName: "fineFaderSwitch"
-                    checked: typeof uiPrefs !== "undefined" && uiPrefs.fineFader
-                    onToggled: (on) => { if (typeof uiPrefs !== "undefined") uiPrefs.fineFader = on }
+                    checked: typeof uiPrefs !== "undefined" && !!uiPrefs && uiPrefs.fineFader
+                    onToggled: (on) => { if (typeof uiPrefs !== "undefined" && uiPrefs) uiPrefs.fineFader = on }
                 }
             }
 

@@ -512,10 +512,16 @@ void Player::handle(const Command& c) {
                 // the song heard now, not the one being decoded ahead
                 const auto consumed = out_->consumed();
                 int heard = current_;
+                const Segment* seg = nullptr;
                 for (const auto& g : segments_)
-                    if (g.ringStart <= consumed) heard = g.index;
+                    if (g.ringStart <= consumed) {
+                        heard = g.index;
+                        seg = &g;
+                    }
+                // like a CD player: "previous" more than 3 s into a song goes back to its start
+                const bool restart = seg && heard >= 0 && seg->startMs + (consumed - seg->ringStart) / 48 > 3000;
                 if (c.type == T::Next) target = nextIndex(heard, true);
-                else if (c.type == T::Prev) target = prevIndex(heard);
+                else if (c.type == T::Prev) target = restart ? heard : prevIndex(heard);
                 else {
                     target = heard >= 0 ? heard : current_;
                     at = c.value;

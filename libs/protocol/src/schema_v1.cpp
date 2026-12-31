@@ -368,11 +368,11 @@ Schema buildV1() {
     sc.add(s("/control/binding/#/device", "", "MIDI 機器名（/control/midi/device/#/name。\"\" = どの機器でも）"));
     sc.add(e("/control/binding/#/action",
              {"none", "record_toggle", "record_start", "record_stop", "recorder_toggle", "pad", "pad_stop", "take", "toggle",
-              "set", "step", "param", "snapshot"},
+              "set", "step", "param", "snapshot", "player"},
              "none", "動作（protocol.md 5.9）"));
     sc.add(s("/control/binding/#/target", "",
-             "動作の対象。pad は <パッド> か <バンク>/<パッド>、pad_stop は \"\"（全バンク）か <バンク>、take は <ミックス>、snapshot は <スナップショット>、toggle・set・step・param はパラメーターのパス"));
-    sc.add(s("/control/binding/#/value", "", "set の値、step の増減（例 -1.5）"));
+             "動作の対象。pad は <パッド> か <バンク>/<パッド>、pad_stop は \"\"（全バンク）か <バンク>、take は <ミックス>、snapshot は <スナップショット>、player は <プレーヤー 1〜4>、toggle・set・step・param はパラメーターのパス"));
+    sc.add(s("/control/binding/#/value", "", "set の値、step の増減（例 -1.5）、player の操作（toggle / play / pause / stop / next / prev）"));
     sc.add(b("/control/binding/#/enabled", true, "有効"));
     sc.add(e("/control/binding/#/state", {"ok", "off", "invalid", "conflict", "unsupported"}, "off",
              "ok = 使える、off = 無効か未設定、invalid = きっかけ・対象・値が正しくない、conflict = 他のアプリが同じホットキーを使用中、unsupported = この PC では使えない",

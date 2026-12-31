@@ -431,6 +431,7 @@ Set はフィールドごとに受け付け、組み合わせの誤りは拒否�
 | `step` | 数値のパラメーター | 増減（例 `-1`） | 値に足して範囲に収める | |
 | `param` | パラメーター（MIDI だけ） | | 5.9.4 | |
 | `snapshot` | `<スナップショット>` | | `/snapshot/recall`（5.10） | |
+| `player` | `<プレーヤー 1〜4>` | `toggle`・`play`・`pause`・`stop`・`next`・`prev` | `/player/<n>/<value>`（`toggle` は再生中なら `pause`、それ以外は `play`。5.12） | |
 
 - スナップショットの呼び出しは `snapshot` です。その番号のスナップショットがなければ `invalid` で、撮れば `ok` に戻ります。
 - シーン切替は `set` で `/video/mix/<n>/program_scene` に、サンプラーのバンク切替は `set` で `/sampler/active_bank` に、ミュートは `toggle` で `/track/<n>/mute` にします。UI はこれを「シーン切替」「バンク切替」「ミュート」として見せます。
@@ -519,6 +520,59 @@ CC は 0〜127、ピッチベンドは 0〜16383 を 0〜1 として扱います
 - `/snapshot/recall`：撮ったときの値に、1 つの Set と同じく一度に戻します。撮ったあとに消したトラック、番号と種類が同じでなくなったエフェクトのスロットは飛ばし、撮ったあとに足したトラックは変えません。VST3 のパラメーターは撮ったときにツリーに載っていたものだけです（プラグインの状態一式は戻さない）。デルタの `origin_client` は呼んだクライアントです。ない番号は `not_found`。
 - `/snapshot/last` は最後に撮った・呼び出した番号で、呼び出したあとで値を動かしてもそのままです（UI が「今のスナップショット」の表示に使う）。消すと 0。
 - ホットキー・MIDI からは `action` = `snapshot`、`target` = 番号で呼び出します（5.9.2）。
+
+### 5.11 メディアサーバ（同じ PC のメディアクライアント）
+
+同じ PC のメディアクライアントの連携 API（`http://127.0.0.1:<port>/api/v1`、仕様はメディアクライアント側の docs/local-api.md）から、サーバのフォルダーとファイルを使います。BGM プレーヤー（5.12）、サンプラーのパッド、映像の画像・動画ソースのファイル欄に、パスの代わりに **`server:<root>/<path>`**（`root` は `music`・`video`・`photo`・`files`、`path` は `/` 区切りの相対パス）を書きます。URL ではなくこの形で持つので、ポートを変えてもプロファイルはそのまま使えます。
+
+| パス | 内容 |
+|---|---|
+| `/media_server/enabled`・`port` | 連携 API を使うか、そのポート（既定 47880）。エンジンの PC のクライアントだけが変えられる |
+| `/media_server/memory_limit_mb` | サーバのファイルに使うメモリの上限（既定 1024 MB、mixd と capd がそれぞれこの量まで） |
+| `/media_server/state` | `off`・`unreachable`（クライアントが動いていないか「連携」がオフ）・`signed_out`・`ok`・`error`。直前の要求の結果で、常時の問い合わせはしない |
+| `/media_server/user`・`server`・`error` | ログイン中のユーザー、つないでいるサーバ、直前のエラー |
+| `/media_server/memory_used_mb` | mixd が今使っている量 |
+
+- **ストレージには何も書きません**。ファイルは Range 要求で読んだ分だけメモリに持ちます（Media Foundation の http 読み込みは WinINet のキャッシュに書くので使わず、自前の IMFByteStream で読む）。パッドの音は 64 MB、画像は 64 MB まで丸ごと、動画は 256 MB までなら丸ごと読んでメモリからループし、それより大きいものは少しずつ読みます。上限を超える丸ごと読みは断ります（動画は少しずつ読みに切り替え）。
+- 状態は、設定を変えたとき、`/media_server/check`、画面の要求、待っているもの（プレーヤー・パッド）があるときだけ調べます。待っている間は 10 秒から 5 分まで間隔を延ばして調べ直し、使えるようになったら続きを読みます（パッドは `state` = `waiting`）。
+
+リモコンの一覧はエンジンが中継します（リモコンは同じ PC にないため）。答えはクライアントの返事を待ってから返ります（タイムアウトはクライアントへの要求ごとに数秒）。
+
+| メソッド | 引数 | 戻り値 |
+|---|---|---|
+| `/media_server/roots` | | `[{root, label}]` の JSON |
+| `/media_server/list` | `root`、`path`（省略 = 直下）、`offset`、`count`（最大 200） | `{root, path, total, offset, items}`。`items` は `{name, folder, root, path, location?, size?, modified?, thumb?, title?, artist?, album?, duration_ms?, width?, height?}` で、ほかのフィールドは中継しない |
+| `/media_server/search` | `q`、`root`（省略 = すべて）、`limit`（最大 200） | `{items}`（`list` と同じ形） |
+| `/media_server/music` | `group`（`artist`・`album`）、`key`、`artist` | クライアントの `/library/music` の返事そのまま |
+| `/media_server/thumb` | `root`、`path` | 256px のサムネイルの base64（200 KB まで。エンジンが約 8 MB まで覚える） |
+| `/media_server/check` | | 状態を今調べる |
+
+連携がオフなら `conflict`、クライアントが見つからない・ログインしていないときも `conflict`（`message` に理由）、ないファイル・フォルダーは `not_found`、見る権限がないときは `unauthorized` です。
+
+### 5.12 BGM プレーヤー
+
+曲のキューを順に流すプレーヤーが 4 台あります（`/player/1`〜`4`）。トラックの入力を `kind` = `player`・`source` = `"1"`〜`"4"` にすると、そのプレーヤーの音（48 kHz ステレオ）がトラックに入ります。1 台を複数のトラックで使えます。音量・エフェクト・出力先はトラックで決めます。
+
+| パス | 内容 |
+|---|---|
+| `queue` | 曲の一覧。`[{"location": "...", "title"?, "artist"?, "duration_ms"?}]` の JSON（最大 1000 曲）。`location` はエンジンの PC のパスか `server:<root>/<path>`。プロファイルに入る |
+| `repeat` / `shuffle` | `off`・`one`・`all` / シャッフル |
+| `state` | `stopped`・`buffering`・`playing`・`paused`・`waiting`（メディアクライアント待ち）・`error`（エンジンが書く） |
+| `index`・`position_ms`・`duration_ms`・`title`・`artist` | 今聞こえている曲（`index` はキューの 1 から、0 = なし）。位置は約 0.5 秒ごと |
+| `error`・`underruns` | 直前のエラー、読み込みが間に合わず無音になった回数 |
+
+| メソッド | 引数 | 動作 |
+|---|---|---|
+| `/player/#/play` | `index`（省略可） | その曲から再生。省略すると一時停止からの続き、止まっていれば今の曲か最初から |
+| `/player/#/pause`・`stop`・`next`・`prev` | | 一時停止・停止・次の曲・前の曲（3 秒より後なら曲の頭） |
+| `/player/#/seek` | `ms` | 曲の中の位置へ |
+| `/player/#/enqueue` | `items`（`queue` と同じ形の JSON 配列か、`location` 1 つ）、`at`（何曲目の前か、省略 = 最後） | キューに足す（`queue` を書き換えるので全画面に届く） |
+| `/player/#/remove` | `index` | 1 曲消す。聞いている曲なら止まる |
+| `/player/#/clear` | | 止めてキューを空にする |
+
+- 曲は専用のスレッドで 48 kHz に変換して約 10 秒先まで読みます。3 秒たまったら鳴らし始め、曲の切れ目は空けずにつなぎます。読めない曲は飛ばします（全部読めなければ `error`）。
+- WAV・FLAC・MP3 はどこでも、Ogg Vorbis は丸ごと読んで（64 MB まで）、Windows ではそれ以外（AAC・M4A・ALAC・WMA など）を Media Foundation で読みます。
+- サーバの曲でクライアントが使えなくなると `waiting` になり、使えるようになったらその位置から続けます。
 
 ## 6. エラーコード
 
