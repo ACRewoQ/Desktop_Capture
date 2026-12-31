@@ -118,6 +118,7 @@
 | `/recorder/format` | string | rw | P | wav / flac | `"wav"` | 形式（48kHz / 24bit。WAV は 4GB を超えると RF64） |
 | `/recorder/directory` | string | local | P |  | `""` | 保存先フォルダー（エンジンの PC の絶対パス。別ドライブも可。"" = ミュージック\Desktop Capture）。リモコンからは変えられない |
 | `/recorder/folder_name` | string | rw | P |  | `"%Y-%m-%d_%H-%M-%S"` | テイクのフォルダー名パターン（strftime 形式） |
+| `/recorder/ignore_faders` | bool | rw | P |  | `false` | 録画の音声とトラック別録音を、フェーダーをすべて 0 dB とした別のミックスで作る（ミュート・パン・センドは反映。他のトラックから音を受けるトラックとマスターの VST3 はそのミックスでは通らない） |
 | `/recorder/with_capture` | bool | rw | P |  | `true` | 録画（/capture）の開始・停止に合わせて録音も開始・停止する |
 | `/sampler/active_bank` | int | rw | P | 1 〜 8 | `1` | 表示・ホットキー・MIDI の対象バンク |
 | `/sampler/library/folder` | string | local | P |  | `""` | ライブラリのフォルダー（エンジンの PC の絶対パス。"" = なし）。リモコンからは変えられない |

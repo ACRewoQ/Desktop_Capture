@@ -6,6 +6,7 @@
 #include "dsp.hpp"
 #include "engine.hpp"
 #include "fake_backend.hpp"
+#include "fx/builtin.hpp"
 #include "mixer.hpp"
 #include "plan_builder.hpp"
 
@@ -213,6 +214,80 @@ TEST_CASE("mixer writes the recorded strips to shared memory", "[mixd]") {
     CHECK(out[1] == 0.0f);
     reader->read(0, out, 256, false);
     CHECK(out[0] == Approx(0.6 * 0.5 * 0.7071).margin(1e-3)); // master after the track fader and pan
+}
+
+TEST_CASE("fader-free recording mix: faders do not reach the recorded audio, mute and pan do", "[mixd]") {
+    std::vector<std::uint8_t> mem(shm::kLayout.totalBytes);
+    shm::AudioRingWriter writer(mem.data(), 1);
+    writer.configureSlot(0, 2, "master");
+    writer.configureSlot(1, 2, "track/1");
+    writer.configureSlot(2, 2, "track/2");
+    Mixer m;
+    MixPlan plan;
+    plan.generation = 1;
+    plan.ignoreFaders = true;
+    plan.inputs = {port("mic", 1), port("game", 1)};
+    auto t1 = track(1, 1, 0);
+    t1.gain = 0.1f; // the listener turned it down
+    t1.shmTap = Tap::Post;
+    t1.outputs = {{Destination::Kind::Master, 0}};
+    auto t2 = track(2, 1, 1);
+    t2.gain = 0;     // muted
+    t2.unityGain = 0;
+    t2.shmTap = Tap::Post;
+    t2.outputs = {{Destination::Kind::Master, 0}};
+    plan.tracks = {t1, t2};
+    plan.master.gain = 0.25f;
+    plan.master.receives = true;
+    plan.master.shmTap = Tap::Post;
+
+    std::vector<float> a(256, 0.4f), b(256, 0.3f);
+    const float* ptrs[2] = {a.data(), b.data()};
+    auto reader = shm::AudioRingReader::attach(mem.data(), mem.size(), nullptr);
+    REQUIRE(reader);
+    reader->seekToLatest();
+    for (int k = 0; k < 100; ++k) {
+        m.process(plan, 256, ptrs, &writer);
+        writer.commit(256, k * 256);
+    }
+    std::vector<float> out(512);
+    reader->seek(99 * 256);
+    reader->read(1, out, 256, false);
+    CHECK(out[0] == Approx(0.4 * 0.7071).margin(1e-3)); // track 1 post-pan at 0 dB
+    reader->read(2, out, 256, false);
+    CHECK(out[0] == Approx(0).margin(1e-6)); // muted stays muted
+    reader->read(0, out, 256, false);
+    CHECK(out[0] == Approx(0.4 * 0.7071).margin(1e-3)); // master: neither track 1's nor its own fader
+
+    // switched off: the recording follows the faders again
+    plan.ignoreFaders = false;
+    plan.generation = 2;
+    for (int k = 0; k < 100; ++k) {
+        m.process(plan, 256, ptrs, &writer);
+        writer.commit(256, (100 + k) * 256);
+    }
+    reader->seek(199 * 256);
+    reader->read(0, out, 256, false);
+    CHECK(out[0] == Approx(0.4 * 0.1 * 0.7071 * 0.25).margin(1e-4));
+}
+
+TEST_CASE("effect twins follow the parameters of their effect", "[mixd]") {
+    auto fx = makeBuiltinEffect("limiter");
+    REQUIRE(fx);
+    auto slot = std::make_shared<FxSlot>(fx);
+    fx->setParam("ceiling_db", -12.0);
+    std::array<std::array<float, 256>, 2> a{}, b{};
+    for (int i = 0; i < 256; ++i) a[0][i] = a[1][i] = b[0][i] = b[1][i] = 0.9f * std::sin(static_cast<float>(i) * 0.05f);
+    float* pa[2] = {a[0].data(), a[1].data()};
+    float* pb[2] = {b[0].data(), b[1].data()};
+    for (int k = 0; k < 40; ++k) {
+        slot->process(pa, 2, 256);
+        slot->processTwin(pb, 2, 256);
+        for (int i = 0; i < 256; ++i) {
+            CHECK(a[0][i] == Approx(b[0][i]).margin(1e-6));
+            a[0][i] = a[1][i] = b[0][i] = b[1][i] = 0.9f * std::sin(static_cast<float>(k * 256 + i) * 0.05f);
+        }
+    }
 }
 
 TEST_CASE("plan builder: routing, solo, input state, shared memory, device demand", "[mixd]") {

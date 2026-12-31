@@ -67,6 +67,11 @@ private:
         std::array<bool, 8> sendPresent{};
         StripFilter lowcut{Biquad::Type::HighPass};
         StripFilter highcut{Biquad::Type::LowPass};
+        // the fader-free recording mix (MixPlan::ignoreFaders)
+        Smoothed unityGain;
+        std::array<Smoothed, 8> unitySends;
+        StripFilter unityLowcut{Biquad::Type::HighPass};
+        StripFilter unityHighcut{Biquad::Type::LowPass};
     };
 
     void adopt(const MixPlan& plan);
@@ -74,15 +79,20 @@ private:
     void processStrip(const StripPlan& s, int frames, const float* const* inputs, const MixPlan& plan,
                       shm::AudioRingWriter* shm);
     float* destination(const Destination& d, int channel);
+    float* unityDestination(const Destination& d, int channel); // null for device buses
+    void addDirectInputs(const StripPlan& s, float* const* x, int ch, int frames, const float* const* inputs,
+                         const MixPlan& plan);
     void writeShm(shm::AudioRingWriter* shm, int slot, const float* const* x, int channels, int frames);
     void record(const MixPlan& plan, const StripPlan& s, const float* const* x, int channels, int frames);
 
     std::uint64_t generation_ = ~0ull;
     std::unique_ptr<std::array<StripState, kMaxStrips>> strips_;
     std::unique_ptr<std::array<std::array<Buffer, 2>, kMaxStrips>> acc_; // audio routed into each strip
+    std::unique_ptr<std::array<std::array<Buffer, 2>, kMaxStrips>> unityAcc_; // the same in the fader-free mix
     std::unique_ptr<std::array<std::array<Buffer, 2>, kMaxOutputBuses>> busesStorage_;
     std::array<std::array<Buffer, 2>, kMaxOutputBuses>& buses_;
     std::array<Buffer, 2> work_{}, post_{}, pre_{}, cue_{};
+    std::array<Buffer, 2> unityWork_{}, unityPost_{}, unityPre_{};
     std::array<float, kMaxBlockFrames * 2> interleave_{};
     std::array<bool, kMaxStrips> recorded_{}; // per take stream: written in this block
     double tonePhase_ = 0;

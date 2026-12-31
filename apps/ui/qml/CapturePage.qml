@@ -245,6 +245,12 @@ Item {
                 }
             }
             SettingRow {
+                label: "フェーダーを録音に反映しない"
+                note: "録画の音声もトラック別録音も、すべてのフェーダーを 0 dB とした別のミックスで作ります。聞く音量を下げても録音は小さくなりません（ミュート・パンは反映）"
+                controlWidth: 100
+                ParamSwitch { objectName: "ignoreFaders"; path: "/recorder/ignore_faders" }
+            }
+            SettingRow {
                 label: "録画と一緒に"
                 note: "録画の開始・停止に合わせて録音も開始・停止する"
                 controlWidth: 100

@@ -156,6 +156,9 @@ Schema buildV1() {
              "保存先フォルダー（エンジンの PC の絶対パス。別ドライブも可。\"\" = ミュージック\\Desktop Capture）。リモコンからは変えられない",
              LOCAL));
     sc.add(s("/recorder/folder_name", "%Y-%m-%d_%H-%M-%S", "テイクのフォルダー名パターン（strftime 形式）"));
+    sc.add(b("/recorder/ignore_faders", false,
+             "録画の音声とトラック別録音を、フェーダーをすべて 0 dB とした別のミックスで作る（ミュート・パン・センドは反映。"
+             "他のトラックから音を受けるトラックとマスターの VST3 はそのミックスでは通らない）"));
     sc.add(b("/recorder/with_capture", true, "録画（/capture）の開始・停止に合わせて録音も開始・停止する"));
 
     // --- sampler: sound effect pads, played into the tracks whose input kind is sampler ---

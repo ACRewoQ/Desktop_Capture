@@ -230,6 +230,7 @@ void Controller::onDelta(const Delta& delta) {
     // read elsewhere (recorder, sampler files) do not change the mix; everything else might. Effect slots reach the mix through FxManager.
     auto reportOnly = [](const std::string& path) {
         if (FxManager::handlesPath(path)) return true;
+        if (path == "/recorder/ignore_faders") return false; // switches the recording mix
         static const char* const kPrefixes[] = {"/system/cpu_load", "/system/xruns", "/system/latency_ms",
                                                 "/system/clock_active", "/devices/", "/mixer/solo_active",
                                                 "/capture/state", "/capture/elapsed_ms", "/capture/file",
