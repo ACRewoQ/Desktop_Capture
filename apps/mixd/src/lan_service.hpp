@@ -26,6 +26,7 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <map>
 #include <memory>
@@ -151,6 +152,7 @@ private:
     std::unique_ptr<lan::UdpTransport> transport_;
     // shared with the UDP receive thread and the pump thread
     mutable std::mutex mediaMutex_;
+    std::condition_variable pumpWake_; // with mediaMutex_: a stream to send or receive appeared, or stop
     struct MediaSend {
         std::shared_ptr<lan::AudioSender> sender;
         std::vector<lan::UdpTransport::Endpoint> to;

@@ -13,10 +13,15 @@ namespace dc::control {
 using asio::ip::tcp;
 using namespace dc::proto;
 
+namespace {
+// LAN connections that have not sent an accepted Hello yet (each is closed after idleTimeout anyway).
+constexpr std::size_t kMaxWaitingSessions = 16;
+} // namespace
+
 class ControlServer::Session : public std::enable_shared_from_this<ControlServer::Session> {
 public:
     Session(ControlServer& server, tcp::socket socket, std::uint64_t id)
-        : server_(server), socket_(std::move(socket)), idleTimer_(socket_.get_executor()) {
+        : server_(server), socket_(std::move(socket)), idleTimer_(socket_.get_executor()), decoder_(kMaxHelloFrameBytes) {
         info.connectionId = id;
         asio::error_code ec;
         const auto ep = socket_.remote_endpoint(ec);
@@ -58,6 +63,12 @@ public:
         server_.removeSession(info.connectionId);
     }
 
+    // Hello accepted: from now on the full frame size is allowed.
+    void markReady() {
+        ready = true;
+        decoder_.setMaxFrameBytes(kMaxFrameBytes);
+    }
+
     ClientInfo info;
     asio::ip::address remoteAddress;
     std::uint16_t meterPort = 0;
@@ -73,7 +84,9 @@ private:
             }
             lastActivity_ = std::chrono::steady_clock::now();
             decoder_.feed({readBuf_.data(), n});
-            while (!closed_) {
+            // once the session is closing (an error was sent), what the client sent after it is not acted on: a Hello
+            // already in the buffer would otherwise still be accepted for a session that is not in the server's list
+            while (!closed_ && !closing_) {
                 auto payload = decoder_.next();
                 if (!payload) break;
                 auto decoded = decodePayload(*payload);
@@ -185,7 +198,14 @@ void ControlServer::accept() {
         socket.set_option(tcp::no_delay(true));
         const auto id = nextSessionId_++;
         auto session = std::make_shared<Session>(*this, std::move(socket), id);
-        if (!session->info.loopback && !options_.allowRemote && !options_.authorize) {
+        std::size_t waiting = 0;  // connections that have not sent an accepted Hello yet
+        for (const auto& [sid, s] : sessions_)
+            if (!s->ready) ++waiting;
+        if (!session->info.loopback && waiting >= kMaxWaitingSessions) {
+            session->start();
+            session->send(Error{ErrorCode::LimitReached, "too many connections waiting for Hello"});
+            session->closeAfterFlush();
+        } else if (!session->info.loopback && !options_.allowRemote && !options_.authorize) {
             session->start();
             session->send(Error{ErrorCode::Unauthorized, "remote connections are disabled"});
             session->closeAfterFlush();
@@ -310,6 +330,7 @@ void ControlServer::handleHello(const std::shared_ptr<Session>& s, const Hello& 
         // only remote controllers and peer engines come from the LAN, and only after pairing
         AuthDecision d;
         if (hello.role != ClientRole::Remote && hello.role != ClientRole::Peer) d.message = "this role must connect locally";
+        else if (!options_.authorize) d.message = "remote connections are disabled";
         else d = options_.authorize(hello, s->info);
         if (!d.allowed) {
             s->send(Error{ErrorCode::Unauthorized, d.message.empty() ? "not paired" : d.message});
@@ -332,7 +353,7 @@ void ControlServer::handleHello(const std::shared_ptr<Session>& s, const Hello& 
     s->info.role = hello.role;
     s->info.clientId = hello.clientId;
     s->meterPort = hello.meterPort;
-    s->ready = true;
+    s->markReady();
     ++readyClients_;
 
     Welcome w;

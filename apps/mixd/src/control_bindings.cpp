@@ -442,7 +442,8 @@ void ControlBindings::fire(int binding, const ctl::Binding& b, bool press, bool 
         }
         set(b.target, ctl::valueFromMidi(tree, b.target, *normalized));
         paramTimerRunning_ = true;
-        paramTimer_.expires_after(options_.paramInterval);
+        paramNext_ = std::chrono::steady_clock::now() + options_.paramInterval;
+        paramTimer_.expires_at(paramNext_);
         paramTimer_.async_wait([this](const asio::error_code& ec) {
             if (!ec && !stopped_) flushParams();
         });
@@ -499,7 +500,10 @@ void ControlBindings::flushParams() {
         one.changes = {ch};
         server_.applyLocalSet(one, self_.name);
     }
-    paramTimer_.expires_after(options_.paramInterval);
+    const auto now = std::chrono::steady_clock::now();
+    paramNext_ += options_.paramInterval;
+    if (paramNext_ <= now - options_.paramInterval) paramNext_ = now + options_.paramInterval;  // fell behind
+    paramTimer_.expires_at(paramNext_);
     paramTimer_.async_wait([this](const asio::error_code& ec) {
         if (!ec && !stopped_) flushParams();
     });

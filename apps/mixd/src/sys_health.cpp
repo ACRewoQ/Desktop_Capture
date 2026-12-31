@@ -44,6 +44,15 @@ std::string SystemSample::describe() const {
         if (audiodgHandles >= 0) a += " handles " + std::to_string(audiodgHandles);
         add(a.c_str());
     }
+    if (dnscachePid != 0) {
+        std::string d = "dnscache pid " + std::to_string(dnscachePid);
+        if (dnscacheCpuPercent >= 0) {
+            std::snprintf(buf, sizeof buf, " cpu %.1f%%", dnscacheCpuPercent);
+            d += buf;
+        }
+        if (dnscacheThreads >= 0) d += " threads " + std::to_string(dnscacheThreads);
+        add(d.c_str());
+    }
     std::string self;
     if (selfPrivateMb >= 0) {
         std::snprintf(buf, sizeof buf, " private %.0f MB", selfPrivateMb);
@@ -76,14 +85,58 @@ using NtQuerySystemInformationFn = LONG(WINAPI*)(ULONG, PVOID, ULONG, PULONG);
 
 std::uint64_t fileTimeToU64(const FILETIME& f) { return (std::uint64_t(f.dwHighDateTime) << 32) | f.dwLowDateTime; }
 
+// The process a service runs in (0 = stopped or not readable).
+DWORD servicePid(const wchar_t* name) {
+    DWORD pid = 0;
+    if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
+        if (SC_HANDLE svc = OpenServiceW(scm, name, SERVICE_QUERY_STATUS)) {
+            SERVICE_STATUS_PROCESS ssp{};
+            DWORD needed = 0;
+            if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<BYTE*>(&ssp), sizeof ssp, &needed))
+                pid = ssp.dwProcessId;
+            CloseServiceHandle(svc);
+        }
+        CloseServiceHandle(scm);
+    }
+    return pid;
+}
+
+// CPU use of another process between two calls, as a share of one core.
+struct CpuWatch {
+    DWORD pid = 0;
+    std::uint64_t prevCpu = 0; // kernel + user, 100 ns
+    std::chrono::steady_clock::time_point prevAt;
+
+    // < 0 the first time for this pid or when the process cannot be read; handles: -1 when unreadable
+    double sample(DWORD newPid, std::int64_t* handles = nullptr) {
+        double percent = -1;
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, newPid);
+        if (!h) return percent;
+        DWORD count = 0;
+        if (handles && GetProcessHandleCount(h, &count)) *handles = count;
+        FILETIME created{}, exited{}, kernel{}, user{};
+        if (GetProcessTimes(h, &created, &exited, &kernel, &user)) {
+            const std::uint64_t cpuNow = fileTimeToU64(kernel) + fileTimeToU64(user);
+            const auto at = std::chrono::steady_clock::now();
+            if (newPid == pid) {
+                const double wall = std::chrono::duration<double>(at - prevAt).count();
+                if (wall > 0) percent = 100.0 * double(cpuNow - prevCpu) * 1e-7 / wall;
+            }
+            pid = newPid;
+            prevCpu = cpuNow;
+            prevAt = at;
+        }
+        CloseHandle(h);
+        return percent;
+    }
+};
+
 } // namespace
 
 struct SystemHealth::Impl {
     NtQuerySystemInformationFn query = nullptr;
     std::vector<ProcessorTimes> prevCpu;
-    DWORD audiodgPid = 0;
-    std::uint64_t audiodgPrevCpu = 0; // kernel + user, 100 ns
-    std::chrono::steady_clock::time_point audiodgPrevAt;
+    CpuWatch audiodgCpu, dnscacheCpu;
 
     Impl() {
         if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll"))
@@ -123,37 +176,29 @@ struct SystemHealth::Impl {
         prevCpu = std::move(now);
     }
 
-    void audiodg(SystemSample& s) {
-        DWORD pid = 0;
+    // audiodg.exe and the DNS Client service's process, and mixd's own thread count
+    void processes(SystemSample& s) {
+        DWORD audiodg = 0;
+        const DWORD dnscache = servicePid(L"Dnscache");
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snap != INVALID_HANDLE_VALUE) {
             PROCESSENTRY32W e{};
             e.dwSize = sizeof e;
             for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e)) {
-                if (_wcsicmp(e.szExeFile, L"audiodg.exe") == 0) pid = e.th32ProcessID;
+                if (_wcsicmp(e.szExeFile, L"audiodg.exe") == 0) audiodg = e.th32ProcessID;
                 if (e.th32ProcessID == GetCurrentProcessId()) s.selfThreads = e.cntThreads;
+                if (dnscache != 0 && e.th32ProcessID == dnscache) s.dnscacheThreads = e.cntThreads;
             }
             CloseHandle(snap);
         }
-        if (pid == 0) return;
-        s.audiodgPid = pid;
-        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-        if (!h) return;
-        DWORD handles = 0;
-        if (GetProcessHandleCount(h, &handles)) s.audiodgHandles = handles;
-        FILETIME created{}, exited{}, kernel{}, user{};
-        if (GetProcessTimes(h, &created, &exited, &kernel, &user)) {
-            const std::uint64_t cpuNow = fileTimeToU64(kernel) + fileTimeToU64(user);
-            const auto at = std::chrono::steady_clock::now();
-            if (pid == audiodgPid) {
-                const double wall = std::chrono::duration<double>(at - audiodgPrevAt).count();
-                if (wall > 0) s.audiodgCpuPercent = 100.0 * double(cpuNow - audiodgPrevCpu) * 1e-7 / wall;
-            }
-            audiodgPid = pid;
-            audiodgPrevCpu = cpuNow;
-            audiodgPrevAt = at;
+        if (audiodg != 0) {
+            s.audiodgPid = audiodg;
+            s.audiodgCpuPercent = audiodgCpu.sample(audiodg, &s.audiodgHandles);
         }
-        CloseHandle(h);
+        if (dnscache != 0) {
+            s.dnscachePid = dnscache;
+            s.dnscacheCpuPercent = dnscacheCpu.sample(dnscache);
+        }
     }
 
     void memory(SystemSample& s) {
@@ -173,13 +218,13 @@ struct SystemHealth::Impl {
 SystemHealth::SystemHealth() : impl_(std::make_unique<Impl>()) {
     SystemSample discard;
     impl_->cpu(discard); // the first sample only sets the reference point
-    impl_->audiodg(discard);
+    impl_->processes(discard);
 }
 
 SystemSample SystemHealth::sample() {
     SystemSample s;
     impl_->cpu(s);
-    impl_->audiodg(s);
+    impl_->processes(s);
     impl_->memory(s);
     return s;
 }

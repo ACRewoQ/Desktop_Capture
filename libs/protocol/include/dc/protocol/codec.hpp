@@ -40,6 +40,8 @@ public:
 
     bool failed() const { return failed_; }
     std::size_t buffered() const { return buffer_.size() - readPos_; }
+    // Changes the limit for the frames still to come (a server raises it once the client is authenticated).
+    void setMaxFrameBytes(std::uint32_t maxFrameBytes) { maxFrameBytes_ = maxFrameBytes; }
 
 private:
     std::uint32_t maxFrameBytes_;

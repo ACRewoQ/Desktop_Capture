@@ -96,14 +96,15 @@ void Recorder::start() {
         bool changed = false;
         v.codec = effectiveCodec(v, &changed);
         if (changed) log_.push_back("H.264 above 2560x1440 uses most of the encoder; recording in HEVC instead");
-        videoDevice_ = mix_->device().device.Get();
-        videoEncoder_ = openVideoEncoder(mix_->device(), v, globalHeader, &log_);
-        converter_ = std::make_unique<Converter>(mix_->device(), static_cast<UINT>(v.width),
-                                                 static_cast<UINT>(v.height), static_cast<UINT>(v.fps));
+        const Device dev = mix_->device();  // one copy, so the encoder and the converter share the same device
+        videoDevice_ = dev.device.Get();
+        videoEncoder_ = openVideoEncoder(dev, v, globalHeader, &log_);
+        converter_ = std::make_unique<Converter>(dev, static_cast<UINT>(v.width), static_cast<UINT>(v.height),
+                                                 static_cast<UINT>(v.fps));
         videoStream_ = muxer_->addStream(videoEncoder_->context(), "video");
-        log_.push_back("video: " + videoEncoder_->description() + ", mix " + std::to_string(mix_->settings().width) +
-                       "x" + std::to_string(mix_->settings().height) + "@" + std::to_string(mix_->settings().fps) +
-                       " from " + mix_->sourceDescription());
+        const MixSettings ms = mix_->settings();
+        log_.push_back("video: " + videoEncoder_->description() + ", mix " + std::to_string(ms.width) + "x" +
+                       std::to_string(ms.height) + "@" + std::to_string(ms.fps) + " from " + mix_->sourceDescription());
     }
 #endif
 

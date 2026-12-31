@@ -388,7 +388,9 @@ struct Session {
     void waitForCallback() const {
         const auto v = seq.load(std::memory_order_acquire);
         if ((v & 1) == 0) return;
-        for (int i = 0; i < 500 && seq.load(std::memory_order_acquire) == v; ++i) Sleep(1);
+        // bounded by time: Sleep(1) lasts up to ~16 ms without a raised timer resolution
+        const ULONGLONG giveUp = GetTickCount64() + 500;
+        while (seq.load(std::memory_order_acquire) == v && GetTickCount64() < giveUp) Sleep(1);
     }
 };
 

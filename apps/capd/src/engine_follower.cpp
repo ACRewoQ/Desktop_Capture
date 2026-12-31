@@ -100,6 +100,7 @@ bool EngineFollower::ensureConnected() {
         dropLanStreams();      // the engine drops the subscriptions too
         client_.reset();
         lastState_.clear();
+        haveTree_ = false;
     }
     if (nowMs() < nextConnectMs_) return false;
     nextConnectMs_ = nowMs() + 1000;
@@ -117,12 +118,22 @@ bool EngineFollower::ensureConnected() {
     if (!client->connect(std::chrono::milliseconds(2000), &err)) return false;
     std::cout << clockStamp() << "connected to the engine at " << options_.host << ":" << options_.port << "\n" << std::flush;
     client_ = std::move(client);
+    haveTree_ = false;  // a new connection's tree, even if its revision happens to match
     reportedOutputs_.clear();  // send the output states again
 #ifdef _WIN32
     videoRev_ = 0;
     if (video_) video_->reportAll();  // a restarted engine knows nothing about our sources
 #endif
     return true;
+}
+
+const proto::ParamTree& EngineFollower::currentTree() {
+    if (!haveTree_ || client_->rev() != treeRev_) {
+        tree_ = client_->tree();
+        treeRev_ = tree_.rev();
+        haveTree_ = true;
+    }
+    return tree_;
 }
 
 void EngineFollower::followVideo() {
@@ -142,7 +153,7 @@ void EngineFollower::followVideo() {
             return;
         }
     }
-    const auto tree = client_->tree();
+    const auto& tree = currentTree();
     if (tree.rev() != videoRev_) {
         videoRev_ = tree.rev();
         video_->update(tree);
@@ -161,7 +172,7 @@ void EngineFollower::followVideo() {
 
 void EngineFollower::followOutputs() {
 #ifdef _WIN32
-    const auto tree = client_->tree();
+    const auto& tree = currentTree();
     auto follow = [&](auto& h, const char* mixPath, const char* settingPath, auto make) {
         const int want = static_cast<int>(tree.getAs<std::int64_t>(mixPath).value_or(0));
         const std::string setting = tree.getAs<std::string>(settingPath).value_or("");
@@ -255,7 +266,7 @@ void EngineFollower::followVcam(const proto::ParamTree& tree) {
 
 void EngineFollower::followLanStreams() {
 #ifdef _WIN32
-    const auto tree = client_->tree();
+    const auto& tree = currentTree();
     followLan(preview_, tree);
     followLan(next_, tree);
     followLan(lanOut_, tree);
@@ -377,7 +388,7 @@ int EngineFollower::run(const std::atomic<bool>& stop) {
     while (!stop) {
         if (ensureConnected()) {
             followVideo();
-            const auto state = client_->tree().getAs<std::string>("/capture/state").value_or("idle");
+            const auto state = currentTree().getAs<std::string>("/capture/state").value_or("idle");
             if (state != lastState_) {
                 lastState_ = state;
                 onState(state);
@@ -412,7 +423,7 @@ void EngineFollower::onState(const std::string& state) {
 
 void EngineFollower::startRecording() {
     std::string err;
-    const auto settings = settingsFromTree(client_->tree(), &err);
+    const auto settings = settingsFromTree(currentTree(), &err);
     if (!settings) {
         report("error", "", err, 0);
         return;
@@ -434,11 +445,11 @@ bool EngineFollower::openRecorder(const std::string& path) {
             if (!video_) throw std::runtime_error("the video mixer is not available");
             if (!mix_) {
                 int mixNo = 1;
-                if (auto v = client_->tree().getAs<std::int64_t>("/capture/mix")) mixNo = static_cast<int>(*v);
+                if (auto v = currentTree().getAs<std::int64_t>("/capture/mix")) mixNo = static_cast<int>(*v);
                 mix_ = video_->acquire(mixNo);
                 if (!mix_) throw std::runtime_error("video mix " + std::to_string(mixNo) + " does not exist");
             }
-            recordDevice_ = mix_->device().device.Get();
+            recordDevice_ = mix_->device().device;
         }
         recorder_ = std::make_unique<Recorder>(s, mix_.get(), path, options_.shmSuffix);
 #else
@@ -449,6 +460,7 @@ bool EngineFollower::openRecorder(const std::string& path) {
         recorder_.reset();
 #ifdef _WIN32
         mix_.reset();
+        recordDevice_.Reset();
 #endif
         std::cout << "cannot start recording: " << e.what() << "\n" << std::flush;
         report("error", path, e.what(), 0);
@@ -466,7 +478,7 @@ void EngineFollower::checkSegment() {
     if (!mix_ || (!recorder_ && !segmentPending_)) return;
     const std::string mixError = mix_->error();
     const bool lost = mixError.rfind("GPU lost", 0) == 0;
-    const void* device = mix_->device().device.Get();
+    const Microsoft::WRL::ComPtr<ID3D11Device> device = mix_->device().device;
     if (recorder_ && (lost || device != recordDevice_)) {
         const auto fin = recorder_->stop();
         recorder_.reset();
@@ -482,6 +494,7 @@ void EngineFollower::checkSegment() {
     } else if (nowMs() - segmentSinceMs_ > 15000) {
         segmentPending_ = false;
         mix_.reset();
+        recordDevice_.Reset();
         report("error", "", "the GPU did not come back after a reset: " + mixError, 0);
     }
 #endif
@@ -492,6 +505,7 @@ void EngineFollower::stopRecording(bool doReport) {
     if (segmentPending_) {
         segmentPending_ = false;
         mix_.reset();
+        recordDevice_.Reset();
     }
 #endif
     if (!recorder_) {
@@ -502,6 +516,7 @@ void EngineFollower::stopRecording(bool doReport) {
     recorder_.reset();
 #ifdef _WIN32
     mix_.reset();
+    recordDevice_.Reset();
 #endif
     std::cout << "stopped " << fin.file << " (" << fin.elapsedMs << " ms, " << fin.videoFrames << " frames, "
               << fin.videoDropped << " dropped)" << (fin.error.empty() ? "" : " error: " + fin.error) << "\n"

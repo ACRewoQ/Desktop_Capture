@@ -52,7 +52,8 @@ public:
     std::future<proto::Result> set(std::vector<proto::Change> changes);
     std::future<proto::Result> call(std::string method, proto::Args args = {});
 
-    proto::ParamTree tree() const;
+    proto::ParamTree tree() const;   // a full copy of the mirror
+    std::uint64_t rev() const;       // the mirror's revision, cheap: copy tree() only when this changed
     proto::Welcome welcome() const;
 
     // Blocks until the mirror reaches at least rev (or the timeout expires). The onDelta / onSnapshot

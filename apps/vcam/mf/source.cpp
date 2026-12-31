@@ -482,10 +482,24 @@ private:
             else
                 dc::vcam::nv12_to_bgra(px, w, uv, w, w, h, scan0, pitch, width_, height_);
         };
+        bool wrote = false;
+        auto put_once = [&](dc::vcam::PixelFormat format, const uint8_t* px, int w, int h) {
+            put(format, px, w, h);
+            wrote = true;
+        };
         if (bridge_->producer_alive()) {
-            bridge_->with_latest(put);
-            from_producer = true;
-        } else {
+            // A slot the producer is writing (or a bad header) delivers nothing: the sample buffer would go out with
+            // whatever an earlier frame left in it, or uninitialized memory. Try again for up to 2 ms (the producer
+            // finishes a frame copy in about a millisecond; Sleep(1) could take 16 ms here), else no-signal.
+            const int64_t giveUp = qpc_now() + 2 * qpc_freq() / 1000;
+            for (;;) {
+                bridge_->with_latest(put_once);
+                if (wrote || qpc_now() >= giveUp) break;
+                SwitchToThread();
+            }
+            from_producer = wrote;
+        }
+        if (!wrote) {
             nosignal_.resize(size_t(width_) * height_ * 4);
             dc::vcam::draw_no_signal_bgra(nosignal_.data(), width_, height_, width_ * 4, tick);
             put_bgra(nosignal_.data(), width_, height_, width_ * 4);
