@@ -51,6 +51,9 @@ struct DecodedAudio {
 // Reads a whole file. Mono becomes two equal channels, more than two channels keep the first two.
 // Other rates are resampled to 48 kHz. Files longer than maxSeconds are refused.
 bool decodeAudioFile(const std::filesystem::path& p, DecodedAudio& out, std::string* error, double maxSeconds = 600);
+// The same for a file's bytes already in memory (a server file).
+bool decodeAudioBytes(const std::uint8_t* data, std::size_t size, DecodedAudio& out, std::string* error,
+                      double maxSeconds = 600);
 
 // Offline windowed-sinc resampler for interleaved frames (any rate ratio; lowers the cutoff when
 // downsampling). Exposed for the tests.

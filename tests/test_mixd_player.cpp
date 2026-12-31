@@ -296,10 +296,26 @@ TEST_CASE("players and the media server behind the control server", "[mixd][play
         return t.getAs<std::string>("/player/1/state") == "stopped" && t.getAs<std::string>("/player/1/queue") == "[]";
     }));
 
-    // the client signed out: the state follows the next request
+    // sampler pads read server files whole
+    REQUIRE(ok(client.set({{"/sampler/bank/1/pad/1/file", std::string("server:music/その他.wav")}}).get()));
+    CHECK(waitFor([](const proto::ParamTree& t) {
+        return t.getAs<std::string>("/sampler/bank/1/pad/1/state") == "ready" &&
+               t.getAs<std::int64_t>("/sampler/bank/1/pad/1/duration_ms") == 1000;
+    }));
+    REQUIRE(ok(client.set({{"/sampler/bank/1/pad/3/file", std::string("server:music/ない.wav")}}).get()));
+    CHECK(waitFor([](const proto::ParamTree& t) { return t.getAs<std::string>("/sampler/bank/1/pad/3/state") == "error"; }));
+
+    // the client signed out: the state follows the next request; pads wait and load once it is back
     fake.setSignedIn(false);
     CHECK(client.call("/media_server/list", {{"root", std::string("music")}}).get().code == proto::ErrorCode::Conflict);
     CHECK(waitFor([](const proto::ParamTree& t) { return t.getAs<std::string>("/media_server/state") == "signed_out"; }));
+    REQUIRE(ok(client.set({{"/sampler/bank/1/pad/2/file", std::string("server:music/アルバム/02.wav")}}).get()));
+    CHECK(waitFor([](const proto::ParamTree& t) { return t.getAs<std::string>("/sampler/bank/1/pad/2/state") == "waiting"; }));
+    fake.setSignedIn(true);
+    REQUIRE(ok(client.call("/media_server/check").get()));
+    CHECK(waitFor([](const proto::ParamTree& t) {
+        return t.getAs<std::string>("/media_server/state") == "ok" && t.getAs<std::string>("/sampler/bank/1/pad/2/state") == "ready";
+    }));
 
     client.disconnect();
     ctl.stop();

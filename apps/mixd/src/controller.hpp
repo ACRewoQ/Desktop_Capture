@@ -161,6 +161,7 @@ private:
         std::string file;
         std::uint64_t serial = 0;
         std::shared_ptr<const SampleData> sample;
+        bool waiting = false; // a server file waits for the media client
     };
     std::array<PadState, kSamplerPadCount> pads_;
     std::uint64_t loadSerial_ = 0;
@@ -171,6 +172,7 @@ private:
     PlayerOutputs playerOutputs_;
     std::array<std::unique_ptr<Player>, kPlayers> players_; // after link_: destroyed first
     bool mediaPublishPending_ = false;
+    MediaServerLink::State lastLinkState_ = MediaServerLink::State::Off;
     // thumbnails already fetched (link worker thread only): location -> base64, about 8 MB
     struct ThumbCache {
         std::map<std::string, std::string> entries;

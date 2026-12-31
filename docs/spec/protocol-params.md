@@ -123,12 +123,12 @@
 | `/sampler/active_bank` | int | rw | P | 1 〜 8 | `1` | 表示・ホットキー・MIDI の対象バンク |
 | `/sampler/library/folder` | string | local | P |  | `""` | ライブラリのフォルダー（エンジンの PC の絶対パス。"" = なし）。リモコンからは変えられない |
 | `/sampler/bank/#/name` | string | rw | P |  | `""` | バンク名 |
-| `/sampler/bank/#/pad/#/file` | string | rw | P |  | `""` | 音声ファイルのパス（WAV / FLAC / MP3 / Ogg Vorbis。"" = 空） |
+| `/sampler/bank/#/pad/#/file` | string | rw | P |  | `""` | 音声ファイルのパスか server:<root>/<path>（WAV / FLAC / MP3 / Ogg Vorbis、サーバは 64 MB まで。"" = 空） |
 | `/sampler/bank/#/pad/#/name` | string | rw | P |  | `""` | パッドの表示名（"" = ファイル名） |
 | `/sampler/bank/#/pad/#/color` | string | rw | P |  | `""` | パッドの色（#rrggbb、"" = 既定） |
 | `/sampler/bank/#/pad/#/mode` | string | rw | P | oneshot / toggle / hold / loop | `"oneshot"` | oneshot = 最後まで再生（押し直すと頭から）、toggle = 押すたびに再生・停止、hold = 押している間だけ、loop = 押すたびにループ再生・停止 |
 | `/sampler/bank/#/pad/#/volume_db` | float | rw | P | -144 〜 12 | `0` | パッドの音量 dB |
-| `/sampler/bank/#/pad/#/state` | string | ro |  | empty / loading / ready / error | `"empty"` | ファイルの読み込み状態 |
+| `/sampler/bank/#/pad/#/state` | string | ro |  | empty / loading / ready / error / waiting | `"empty"` | ファイルの読み込み状態（waiting = サーバのファイルでメディアクライアントが使えるのを待っている） |
 | `/sampler/bank/#/pad/#/error` | string | ro |  |  | `""` | 読み込みエラーの内容 |
 | `/sampler/bank/#/pad/#/duration_ms` | int | ro |  | 0 〜 9.22337e+18 | `0` | 音声の長さ ms |
 | `/sampler/bank/#/pad/#/playing` | bool | ro |  |  | `false` | 再生中 |

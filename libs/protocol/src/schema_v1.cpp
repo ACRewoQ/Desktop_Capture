@@ -166,13 +166,14 @@ Schema buildV1() {
     sc.add(s("/sampler/library/folder", "",
              "ライブラリのフォルダー（エンジンの PC の絶対パス。\"\" = なし）。リモコンからは変えられない", LOCAL));
     sc.add(s("/sampler/bank/#/name", "", "バンク名"));
-    sc.add(s("/sampler/bank/#/pad/#/file", "", "音声ファイルのパス（WAV / FLAC / MP3 / Ogg Vorbis。\"\" = 空）"));
+    sc.add(s("/sampler/bank/#/pad/#/file", "", "音声ファイルのパスか server:<root>/<path>（WAV / FLAC / MP3 / Ogg Vorbis、サーバは 64 MB まで。\"\" = 空）"));
     sc.add(s("/sampler/bank/#/pad/#/name", "", "パッドの表示名（\"\" = ファイル名）"));
     sc.add(s("/sampler/bank/#/pad/#/color", "", "パッドの色（#rrggbb、\"\" = 既定）"));
     sc.add(e("/sampler/bank/#/pad/#/mode", {"oneshot", "toggle", "hold", "loop"}, "oneshot",
              "oneshot = 最後まで再生（押し直すと頭から）、toggle = 押すたびに再生・停止、hold = 押している間だけ、loop = 押すたびにループ再生・停止"));
     sc.add(f("/sampler/bank/#/pad/#/volume_db", kMinVolumeDb, kMaxVolumeDb, 0.0, "パッドの音量 dB"));
-    sc.add(e("/sampler/bank/#/pad/#/state", {"empty", "loading", "ready", "error"}, "empty", "ファイルの読み込み状態", RO));
+    sc.add(e("/sampler/bank/#/pad/#/state", {"empty", "loading", "ready", "error", "waiting"}, "empty",
+             "ファイルの読み込み状態（waiting = サーバのファイルでメディアクライアントが使えるのを待っている）", RO));
     sc.add(s("/sampler/bank/#/pad/#/error", "", "読み込みエラーの内容", RO));
     sc.add(i("/sampler/bank/#/pad/#/duration_ms", 0, kI64Max, 0, "音声の長さ ms", RO));
     sc.add(b("/sampler/bank/#/pad/#/playing", false, "再生中", RO));

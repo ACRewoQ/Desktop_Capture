@@ -1,6 +1,9 @@
 #include "sampler.hpp"
 
 #include "audio_file.hpp"
+#include "media_server.hpp"
+
+#include "dc/mediaclient/byte_source.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -151,6 +154,7 @@ SampleLoader::~SampleLoader() {
         stop_ = true;
         queue_.clear();
     }
+    cancel_ = true;
     cv_.notify_all();
     thread_.join();
 }
@@ -164,6 +168,35 @@ void SampleLoader::load(int pad, std::string file, std::uint64_t serial) {
         queue_.push_back({pad, std::move(file), serial});
     }
     cv_.notify_one();
+}
+
+// A server file: read whole into memory (counted in the media budget while it is decoded), then
+// decoded like a local one. Up to 64 MB, as the design says for pads.
+bool SampleLoader::loadServerFile(const std::string& location, DecodedAudio& audio, Result& r) {
+    const auto loc = mediaclient::parseLocation(location);
+    if (!loc) {
+        r.error = "bad server location";
+        return false;
+    }
+    const auto client = link_ ? link_->client() : std::nullopt;
+    if (!client) {
+        r.error = "media server link is off";
+        r.waiting = link_ != nullptr;
+        return false;
+    }
+    std::string bytes;
+    mediaclient::MemoryLease lease;
+    const auto o = mediaclient::readWholeFile(*client, *loc, kServerSampleMaxBytes, bytes, lease, &cancel_);
+    link_->report(o);
+    if (!o.ok()) {
+        using K = mediaclient::Outcome::Kind;
+        r.waiting = o.kind == K::Unreachable || o.kind == K::SignedOut;
+        r.error = o.kind == K::NotFound ? std::string("not found on the server")
+                  : o.message.empty()   ? std::string("cannot read the server file")
+                                        : o.message;
+        return false;
+    }
+    return decodeAudioBytes(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size(), audio, &r.error);
 }
 
 void SampleLoader::run() {
@@ -182,7 +215,13 @@ void SampleLoader::run() {
         r.serial = req.serial;
         try {
             DecodedAudio audio;
-            if (decodeAudioFile(pathFromUtf8(req.file), audio, &r.error)) {
+            bool decoded = false;
+            if (mediaclient::isServerLocation(req.file)) {
+                decoded = loadServerFile(req.file, audio, r);
+            } else {
+                decoded = decodeAudioFile(pathFromUtf8(req.file), audio, &r.error);
+            }
+            if (decoded) {
                 auto data = std::make_shared<SampleData>();
                 data->samples = std::move(audio.samples);
                 data->frames = audio.frames;

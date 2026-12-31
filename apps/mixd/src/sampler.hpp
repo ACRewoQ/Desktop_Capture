@@ -27,6 +27,10 @@
 
 namespace dc::mixd {
 
+class MediaServerLink;
+struct DecodedAudio;
+inline constexpr std::uint64_t kServerSampleMaxBytes = 64ull * 1024 * 1024;
+
 inline constexpr int kSamplerBanks = 8;
 inline constexpr int kSamplerPadsPerBank = 16;
 inline constexpr int kSamplerPadCount = kSamplerBanks * kSamplerPadsPerBank;
@@ -112,6 +116,7 @@ public:
         std::uint64_t serial = 0;
         std::shared_ptr<const SampleData> sample; // null on error
         std::string error;
+        bool waiting = false; // a server file while the media client is not usable: load again later
     };
     using Callback = std::function<void(Result)>;
 
@@ -121,6 +126,8 @@ public:
     SampleLoader& operator=(const SampleLoader&) = delete;
 
     void load(int pad, std::string file, std::uint64_t serial);
+    // Where server files ("server:music/...") come from; set before the first load.
+    void setLink(MediaServerLink* link) { link_ = link; }
 
 private:
     struct Request {
@@ -129,8 +136,11 @@ private:
         std::uint64_t serial;
     };
     void run();
+    bool loadServerFile(const std::string& location, DecodedAudio& audio, Result& r);
 
     Callback callback_;
+    MediaServerLink* link_ = nullptr;
+    std::atomic<bool> cancel_{false};
     std::mutex mutex_;
     std::condition_variable cv_;
     std::deque<Request> queue_;

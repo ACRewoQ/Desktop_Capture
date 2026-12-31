@@ -79,6 +79,7 @@ void Controller::startMedia() {
             if (!stopped_) scheduleMediaPublish();
         });
     });
+    loader_->setLink(link_.get());
     for (int i = 0; i < kPlayers; ++i) {
         playerOutputs_[static_cast<std::size_t>(i)] = std::make_shared<PlayerOutput>();
         players_[static_cast<std::size_t>(i)] =
@@ -147,6 +148,17 @@ void Controller::publishMedia() {
     if (!link_) return;
     std::vector<Change> c;
     const auto s = link_->status();
+    if (s.state == MediaServerLink::State::Ok && lastLinkState_ != MediaServerLink::State::Ok) {
+        // pads that wait for the client load now
+        for (int i = 0; i < kSamplerPadCount; ++i) {
+            auto& pad = pads_[static_cast<std::size_t>(i)];
+            if (!pad.waiting || pad.file.empty()) continue;
+            pad.waiting = false;
+            pad.serial = ++loadSerial_;
+            loader_->load(i, pad.file, pad.serial);
+        }
+    }
+    lastLinkState_ = s.state;
     c.push_back({"/media_server/state", std::string(MediaServerLink::stateName(s.state))});
     c.push_back({"/media_server/user", s.user});
     c.push_back({"/media_server/server", s.server});

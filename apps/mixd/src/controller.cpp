@@ -851,8 +851,9 @@ void Controller::sampleLoaded(SampleLoader::Result r) {
     auto& p = pads_[static_cast<std::size_t>(r.pad)];
     if (r.serial != p.serial) return; // replaced while loading
     const auto base = padBase(r.pad);
+    p.waiting = r.waiting;
     if (!r.sample) {
-        server_.publishNow({{base + "/state", std::string("error")}, {base + "/error", r.error},
+        server_.publishNow({{base + "/state", std::string(r.waiting ? "waiting" : "error")}, {base + "/error", r.error},
                             {base + "/duration_ms", std::int64_t{0}}});
         if (options_.verbose) std::cout << clockStamp() << "sampler: " << r.file << ": " << r.error << std::endl;
         return;
