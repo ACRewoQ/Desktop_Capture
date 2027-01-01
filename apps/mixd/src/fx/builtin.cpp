@@ -485,16 +485,22 @@ private:
 } // namespace
 
 BuiltinEffect::BuiltinEffect(const proto::FxTypeSpec& spec)
-    : spec_(spec), values_(std::make_unique<std::atomic<float>[]>(spec.params.size())) {
-    for (std::size_t i = 0; i < spec.params.size(); ++i) values_[i].store(static_cast<float>(spec.params[i].defaultValue));
+    : spec_(spec), values_(std::make_shared<Values>(spec.params.size())) {
+    for (std::size_t i = 0; i < spec.params.size(); ++i) values_->v[i].store(static_cast<float>(spec.params[i].defaultValue));
+}
+
+std::shared_ptr<Effect> BuiltinEffect::makeTwin() const {
+    auto twin = makeBuiltinEffect(spec_.type);
+    if (twin) twin->values_ = values_;
+    return twin;
 }
 
 void BuiltinEffect::setParam(std::string_view key, double value) {
     for (std::size_t i = 0; i < spec_.params.size(); ++i) {
         const auto& p = spec_.params[i];
         if (p.key != key) continue;
-        values_[i].store(static_cast<float>(std::clamp(value, p.min, p.max)), std::memory_order_relaxed);
-        changed_.store(true, std::memory_order_release);
+        values_->v[i].store(static_cast<float>(std::clamp(value, p.min, p.max)), std::memory_order_relaxed);
+        values_->version.fetch_add(1, std::memory_order_release);
         return;
     }
 }
@@ -514,25 +520,34 @@ std::shared_ptr<BuiltinEffect> makeBuiltinEffect(std::string_view type) {
 // --- FxSlot ---
 
 FxSlot::FxSlot(std::shared_ptr<Effect> effect, bool bypass)
-    : effect_(std::move(effect)), bypass_(bypass), wet_(bypass ? 0.0f : 1.0f) {}
+    : effect_(std::move(effect)), twin_(effect_ ? effect_->makeTwin() : nullptr), bypass_(bypass) {
+    main_.wet = twinPath_.wet = bypass ? 0.0f : 1.0f;
+}
 
-void FxSlot::process(float* const* x, int channels, int frames) {
-    const float target = bypass_.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
-    if (wet_ == 0 && target == 0) return;
-    if (wet_ == 1 && target == 1) {
-        effect_->process(x, channels, frames);
+void FxSlot::run(Effect& e, Path& path, float target, float* const* x, int channels, int frames) {
+    if (path.wet == 0 && target == 0) return;
+    if (path.wet == 1 && target == 1) {
+        e.process(x, channels, frames);
         return;
     }
-    if (wet_ == 0) effect_->reset(); // coming back: no stale tail from before the bypass
-    for (int c = 0; c < channels; ++c) std::memcpy(dry_[c].data(), x[c], static_cast<std::size_t>(frames) * sizeof(float));
-    effect_->process(x, channels, frames);
+    if (path.wet == 0) e.reset(); // coming back: no stale tail from before the bypass
+    for (int c = 0; c < channels; ++c) std::memcpy(path.dry[c].data(), x[c], static_cast<std::size_t>(frames) * sizeof(float));
+    e.process(x, channels, frames);
     constexpr float kStep = 1.0f / 480.0f; // 10 ms
-    float w = wet_;
+    float w = path.wet;
     for (int i = 0; i < frames; ++i) {
         w = target > w ? std::min(target, w + kStep) : std::max(target, w - kStep);
-        for (int c = 0; c < channels; ++c) x[c][i] = dry_[c][i] + (x[c][i] - dry_[c][i]) * w;
+        for (int c = 0; c < channels; ++c) x[c][i] = path.dry[c][i] + (x[c][i] - path.dry[c][i]) * w;
     }
-    wet_ = w;
+    path.wet = w;
+}
+
+void FxSlot::process(float* const* x, int channels, int frames) {
+    run(*effect_, main_, bypass_.load(std::memory_order_relaxed) ? 0.0f : 1.0f, x, channels, frames);
+}
+
+void FxSlot::processTwin(float* const* x, int channels, int frames) {
+    if (twin_) run(*twin_, twinPath_, bypass_.load(std::memory_order_relaxed) ? 0.0f : 1.0f, x, channels, frames);
 }
 
 } // namespace dc::mixd

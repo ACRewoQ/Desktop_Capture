@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -113,6 +114,8 @@ private:
     proto::Result pairingStart(control::CallContext& ctx);
     proto::Result pairingStop(control::CallContext& ctx);
     proto::Result unpair(control::CallContext& ctx);
+    proto::Result unpairOffline(control::CallContext& ctx);
+    std::set<std::string> onlineClientIds() const;
     proto::Result peerPair(control::CallContext& ctx);
     proto::Result peerForget(control::CallContext& ctx);
     proto::Result peerAdd(control::CallContext& ctx);

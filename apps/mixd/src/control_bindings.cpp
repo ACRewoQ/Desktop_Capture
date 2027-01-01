@@ -472,6 +472,10 @@ void ControlBindings::fire(int binding, const ctl::Binding& b, bool press, bool 
         call("/sampler/stop", std::move(args));
     } else if (a == "take") {
         call("/video/mix/" + b.target + "/take");
+    } else if (a == "player") {
+        std::string op = b.value;
+        if (op == "toggle") op = tree.getAs<std::string>("/player/" + b.target + "/state").value_or("stopped") == "playing" ? "pause" : "play";
+        call("/player/" + b.target + "/" + op);
     } else if (a == "snapshot") {
         call("/snapshot/recall", {{"snapshot", std::int64_t{std::atoi(b.target.c_str())}}});
     } else if (a == "toggle") {

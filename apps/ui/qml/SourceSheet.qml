@@ -215,8 +215,23 @@ Sheet {
         visible: kind.value === "image" || kind.value === "media"
         SettingRow {
             label: "ファイル"
-            note: "エンジンの PC のパス（例 C:\\Users\\…\\logo.png）"
+            note: "エンジンの PC のパス（例 C:\\Users\\…\\logo.png）か、下のボタンでサーバのファイル"
             ParamText { path: root.base ? root.base + "/file" : ""; title: "ファイルのパス"; emptyText: "未設定" }
+        }
+        MenuButton {
+            objectName: "sourceFromServer"
+            width: parent.width
+            height: Theme.touch
+            fontSize: 15
+            label: "サーバから選ぶ…"
+            onTapped: {
+                const b = root.base
+                const image = kind.value === "image"
+                Sheets.server.open({ title: image ? "サーバの画像" : "サーバの動画",
+                                     roots: image ? ["photo", "files", "video"] : ["video", "files", "photo"],
+                                     exts: image ? Media.imageExts : Media.videoExts },
+                                   items => params.set(b + "/file", items[0].location))
+            }
         }
         SettingRow {
             visible: kind.value === "media"

@@ -117,6 +117,9 @@ TEST_CASE("control: binding checks give off, invalid and ok", "[control]") {
     CHECK(stateOf(t, bind("key:bogus", "record_toggle")) == "invalid");
     CHECK(stateOf(t, bind("key:f9", "param", "/track/1/volume_db")) == "invalid"); // param is MIDI only
     CHECK(stateOf(t, bind("midi:pb/1", "toggle", "/track/1/mute")) == "invalid");
+    CHECK(stateOf(t, bind("key:f9", "player", "2", "toggle")) == "ok");
+    CHECK(stateOf(t, bind("key:f9", "player", "5", "next")) == "invalid");
+    CHECK(stateOf(t, bind("key:f9", "player", "1", "louder")) == "invalid");
     CHECK(stateOf(t, bind("midi:pb/1", "param", "/track/1/pan")) == "ok");
 
     CHECK(stateOf(t, bind("key:f1", "pad", "5")) == "ok");

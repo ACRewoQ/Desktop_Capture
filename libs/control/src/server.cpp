@@ -385,14 +385,23 @@ void ControlServer::handleCall(const std::shared_ptr<Session>& s, const Call& ca
         result.code = ErrorCode::UnknownMethod;
         result.message = "unknown method " + call.method;
     } else {
-        CallContext ctx{call, s->info, *this};
+        CallContext ctx{call, s->info, *this, false, {}};
+        std::weak_ptr<Session> weak = s;
+        ctx.responder = [this, weak, id = call.id](Result r) {
+            r.id = id;
+            asio::post(io_, [weak, r = std::move(r)] {
+                if (auto session = weak.lock()) session->send(r);
+            });
+        };
         try {
             result = (*handler)(ctx);
         } catch (const std::exception& e) {
             result = {};
             result.code = ErrorCode::Internal;
             result.message = e.what();
+            ctx.deferred = false;
         }
+        if (ctx.deferred) return;
     }
     result.id = call.id;
     if (call.method == "/session/resync" && result.code == ErrorCode::Ok) s->send(store_.snapshot());
@@ -412,7 +421,7 @@ Result ControlServer::callLocal(const Call& call, const ClientInfo& client) {
         result.code = ErrorCode::UnknownMethod;
         result.message = "unknown method " + call.method;
     } else {
-        CallContext ctx{call, client, *this};
+        CallContext ctx{call, client, *this, false, {}};
         try {
             result = (*handler)(ctx);
         } catch (const std::exception& e) {

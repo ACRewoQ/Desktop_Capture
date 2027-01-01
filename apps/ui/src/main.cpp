@@ -23,6 +23,7 @@
 #include "dc/lanmedia/packet.hpp"
 #include "dc/protocol/constants.hpp"
 #include "dc/version.hpp"
+#include "ui_prefs.hpp"
 
 #include <QCommandLineParser>
 #include <QGuiApplication>
@@ -127,6 +128,9 @@ int main(int argc, char** argv) {
         if (id.isEmpty()) {
             id = QUuid::createUuid().toString(QUuid::WithoutBraces);
             settings.setValue(QStringLiteral("client_id"), id);
+            // written now: if the app is ended before Qt's own sync, the next start would make another id
+            // and pair as a new device (the paired list on the engine PC kept growing)
+            settings.sync();
         }
         opt.clientId = id.toStdString();
         opt.token = settings.value(tokenKey).toString().toStdString();
@@ -137,6 +141,7 @@ int main(int argc, char** argv) {
     QObject::connect(&connection, &dc::ui::Connection::tokenChanged, [&](const QString& token) {
         if (token.isEmpty()) settings.remove(tokenKey);
         else settings.setValue(tokenKey, token);
+        settings.sync();
     });
     dc::ui::StripModel tracks(connection, dc::ui::StripModel::Kind::Tracks);
     dc::ui::StripModel master(connection, dc::ui::StripModel::Kind::Master);
@@ -152,6 +157,8 @@ int main(int argc, char** argv) {
     qmlRegisterType<dc::ui::PreviewVideo>("DcUi.Preview", 1, 0, "PreviewVideo");
 
     QQmlApplicationEngine engine;
+    dc::ui::UiPrefs uiPrefs;
+    engine.rootContext()->setContextProperty(QStringLiteral("uiPrefs"), &uiPrefs);
     engine.rootContext()->setContextProperty(QStringLiteral("connection"), &connection);
     engine.rootContext()->setContextProperty(QStringLiteral("tracks"), &tracks);
     engine.rootContext()->setContextProperty(QStringLiteral("master"), &master);

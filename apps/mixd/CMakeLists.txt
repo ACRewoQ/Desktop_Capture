@@ -24,8 +24,11 @@ add_library(dc_mixd_core STATIC
     src/lan_peer_link.cpp
     src/lan_service.cpp
     src/lan_store.cpp
+    src/controller_media.cpp
+    src/media_server.cpp
     src/mixer.cpp
     src/plan_builder.cpp
+    src/player.cpp
     src/profile_manager.cpp
     src/recorder.cpp
     src/sample_library.cpp
@@ -34,12 +37,15 @@ add_library(dc_mixd_core STATIC
     src/sys_health.cpp
     src/timer_clock.cpp
 )
+if(NOT WIN32)
+    target_sources(dc_mixd_core PRIVATE src/mf_decoder_none.cpp)
+endif()
 if(WIN32)
-    target_sources(dc_mixd_core PRIVATE src/wasapi_backend.cpp src/asio_backend.cpp src/control_input_win.cpp)
-    target_link_libraries(dc_mixd_core PUBLIC ole32 avrt winmm mmdevapi dnsapi ws2_32 shell32 user32 psapi advapi32)
+    target_sources(dc_mixd_core PRIVATE src/wasapi_backend.cpp src/asio_backend.cpp src/control_input_win.cpp src/mf_decoder_win.cpp)
+    target_link_libraries(dc_mixd_core PUBLIC ole32 avrt winmm mmdevapi dnsapi ws2_32 shell32 user32 psapi advapi32 mfplat mfreadwrite mfuuid)
 endif()
 target_include_directories(dc_mixd_core PUBLIC src)
-target_link_libraries(dc_mixd_core PUBLIC dc::protocol dc::control dc::shmaudio dc::clocksync dc::lanmedia dc_version)
+target_link_libraries(dc_mixd_core PUBLIC dc::protocol dc::control dc::shmaudio dc::clocksync dc::lanmedia dc::mediaclient dc_version)
 target_link_libraries(dc_mixd_core PRIVATE dc_audio_decoders dc_flac)
 dc_apply_options(dc_mixd_core)
 add_library(dc::mixd_core ALIAS dc_mixd_core)

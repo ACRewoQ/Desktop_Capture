@@ -50,6 +50,7 @@ enum MenuId : UINT {
     IdSettings,
     IdAutostart,
     IdQuit,
+    IdVersion,
     IdStatusBase = 50,
 };
 
@@ -507,6 +508,7 @@ private:
         AppendMenuW(menu, MF_STRING | (a == Autostart::On ? MF_CHECKED : MF_UNCHECKED), IdAutostart, autostartText);
         AppendMenuW(menu, MF_STRING, IdLogs, L"ログのフォルダーを開く");
         AppendMenuW(menu, MF_STRING, IdSettings, L"設定ファイルを開く（tray.txt）");
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, IdVersion, widen("バージョン " + std::string(dc::kVersionString)).c_str());
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, IdQuit, L"終了（エンジンとキャプチャも止める）");
 

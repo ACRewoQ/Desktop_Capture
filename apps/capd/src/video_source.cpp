@@ -7,6 +7,8 @@
 #include "capture_source.hpp"
 #include "text_renderer.hpp"
 
+#include "dc/mediaclient/byte_source.hpp"
+
 #include <dwmapi.h>
 #include <wincodec.h>
 
@@ -311,9 +313,31 @@ private:
             ComPtr<IWICImagingFactory> wic;
             DC_HR(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)));
             ComPtr<IWICBitmapDecoder> decoder;
-            const HRESULT hr = wic->CreateDecoderFromFilename(widen(cfg_.file).c_str(), nullptr, GENERIC_READ,
-                                                              WICDecodeMetadataCacheOnDemand, &decoder);
-            if (FAILED(hr)) throw std::runtime_error("cannot open " + cfg_.file);
+            std::string bytes; // a server image, whole in memory while it is decoded
+            mediaclient::MemoryLease lease;
+            ComPtr<IWICStream> stream;
+            if (mediaclient::isServerLocation(cfg_.file)) {
+                const auto loc = mediaclient::parseLocation(cfg_.file);
+                if (!loc) throw std::runtime_error("bad server location " + cfg_.file);
+                if (cfg_.serverPort == 0) throw std::runtime_error("media server link is off");
+                const auto o = mediaclient::readWholeFile(mediaclient::MediaClient(cfg_.serverPort), *loc,
+                                                          kServerImageMaxBytes, bytes, lease, nullptr);
+                if (!o.ok()) {
+                    serverRetry_ = true;
+                    throw std::runtime_error(o.kind == mediaclient::Outcome::Kind::NotFound ? "not found on the server: " + cfg_.file
+                                             : o.kind == mediaclient::Outcome::Kind::SignedOut ? std::string("media client is not signed in")
+                                             : o.kind == mediaclient::Outcome::Kind::Unreachable ? std::string("media client not reachable")
+                                                                                                 : "cannot read " + cfg_.file + ": " + o.message);
+                }
+                DC_HR(wic->CreateStream(&stream));
+                DC_HR(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(bytes.data()), static_cast<DWORD>(bytes.size())));
+                if (FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)))
+                    throw std::runtime_error("cannot decode " + cfg_.file);
+            } else {
+                const HRESULT hr = wic->CreateDecoderFromFilename(widen(cfg_.file).c_str(), nullptr, GENERIC_READ,
+                                                                  WICDecodeMetadataCacheOnDemand, &decoder);
+                if (FAILED(hr)) throw std::runtime_error("cannot open " + cfg_.file);
+            }
             ComPtr<IWICBitmapFrameDecode> frame;
             DC_HR(decoder->GetFrame(0, &frame));
             ComPtr<IWICFormatConverter> conv;
@@ -337,7 +361,10 @@ private:
             loaded_ = true;
         } else {
             failed_ = true;
-            retryAt_ = nowMs() + 5000;
+            // a server file is asked again less often, longer each time (no steady polling of the client)
+            if (serverRetry_) serverDelayMs_ = std::min<std::uint64_t>(serverDelayMs_ ? serverDelayMs_ * 2 : 10000, 300000);
+            retryAt_ = nowMs() + (serverRetry_ ? serverDelayMs_ : 5000);
+            serverRetry_ = false;
             status_ = {"error", err, 0, 0};
         }
     }
@@ -350,9 +377,12 @@ private:
     UINT w_ = 0, h_ = 0;
     bool loaded_ = false, failed_ = false, busy_ = false;
     std::uint64_t retryAt_ = 0;
+    bool serverRetry_ = false;        // worker: the last failure was the server's
+    std::uint64_t serverDelayMs_ = 0;
     SourceStatus status_;
     ComPtr<ID3D11Texture2D> texture_;
     ComPtr<ID3D11ShaderResourceView> view_;
+    static constexpr std::uint64_t kServerImageMaxBytes = 64ull * 1024 * 1024;
 };
 
 class TextSource final : public VideoSource {

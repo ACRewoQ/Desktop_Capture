@@ -57,6 +57,20 @@ TEST_CASE("the video config is read from the tree, layers back to front", "[capd
     CHECK(mix.transition == "fade");
 }
 
+TEST_CASE("server files in video sources carry the media client's port while the link is on", "[capd][video]") {
+    auto s = seeded();
+    const auto media = callInt(s, "/video/source/add", {{"kind", std::string("media")}});
+    const auto local = callInt(s, "/video/source/add", {{"kind", std::string("image")}});
+    s.publish({{"/video/source/" + std::to_string(media) + "/file", std::string("server:video/clip.mp4")},
+               {"/video/source/" + std::to_string(local) + "/file", std::string("C:/a.png")}});
+    auto cfg = videoConfigFromTree(s.tree());
+    CHECK(cfg.sources.at(static_cast<int>(media)).serverPort == 0); // link off
+    s.publish({{"/media_server/enabled", true}, {"/media_server/port", std::int64_t{50000}}});
+    cfg = videoConfigFromTree(s.tree());
+    CHECK(cfg.sources.at(static_cast<int>(media)).serverPort == 50000);
+    CHECK(cfg.sources.at(static_cast<int>(local)).serverPort == 0);
+}
+
 TEST_CASE("layers are fitted, filled, stretched and cropped", "[capd][video]") {
     LayerConfig l;  // whole canvas
     SECTION("fit keeps the aspect ratio inside the box") {

@@ -39,6 +39,17 @@ struct CallContext {
     const proto::Call& call;
     const ClientInfo& client;
     ControlServer& server;
+
+    // A handler that answers later (it waits for another process or a slow request on another thread)
+    // calls defer() and keeps the function it returns; what the handler returns is then not sent. The
+    // function may be called from any thread, once; the answer is dropped if the client went away.
+    // Without a client to answer (callLocal), it does nothing.
+    std::function<void(proto::Result)> defer() {
+        deferred = true;
+        return responder ? responder : [](proto::Result) {};
+    }
+    bool deferred = false;
+    std::function<void(proto::Result)> responder; // set by the server
 };
 
 // TCP control server shared by the engine (mixd) and the mock server. Runs entirely on the thread

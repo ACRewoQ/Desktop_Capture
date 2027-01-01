@@ -15,11 +15,14 @@ QtObject {
         { value: "scene", label: "シーン切替", detail: "本番のシーンを替える" },
         { value: "take", label: "TAKE", detail: "次のシーンを本番に出す" },
         { value: "snapshot", label: "スナップショット呼び出し", detail: "ミキサーの値を撮ったときに戻す" },
+        { value: "player", label: "BGM プレーヤー", detail: "再生・一時停止・次の曲など" },
         { value: "toggle", label: "オン・オフの切り替え", detail: "ミュート・ソロ・キュー・録音・エフェクトのバイパス" },
         { value: "step", label: "値の上げ下げ", detail: "音量など。キーを押し続けると続けて変わる" },
         { value: "param", label: "MIDI のフェーダー・つまみで動かす", detail: "音量・パン・フィルター" },
         { value: "set", label: "値を決める（パスで指定）", detail: "ほかのパラメーター" },
     ]
+
+    readonly property var playerOps: ({ toggle: "再生・一時停止", play: "再生", pause: "一時停止", stop: "停止", next: "次の曲", prev: "前の曲" })
 
     function modeOf(action, target) {
         if (action === "set") {
@@ -42,6 +45,7 @@ QtObject {
         case "scene": return { action: "set", target: "/video/mix/1/program_scene", value: String(firstScene()) }
         case "take": return { action: "take", target: "1", value: "" }
         case "snapshot": return { action: "snapshot", target: String(firstSnapshot()), value: "" }
+        case "player": return { action: "player", target: "1", value: "toggle" }
         case "toggle": return { action: "toggle", target: firstStrip() + "/mute", value: "" }
         case "step": return { action: "step", target: "/master/volume_db", value: "-1" }
         case "param": return { action: "param", target: "/master/volume_db", value: "" }
@@ -129,6 +133,7 @@ QtObject {
         }
         case "take": return "TAKE（" + Video.mixName(Number(target)) + "）"
         case "snapshot": return "スナップショット「" + snapshotName(Number(target)) + "」"
+        case "player": return "プレーヤー " + target + " の" + (playerOps[value] || value)
         case "toggle": return targetText(target) + " のオン・オフ"
         case "step": return targetText(target) + " を " + (Number(value) > 0 ? "+" : "") + value
         case "param": return targetText(target) + " を動かす"

@@ -268,6 +268,7 @@ BuildResult buildPlan(const ParamTree& tree, const PortTable& ports, std::uint64
         s.channels = id == 0 ? 2 : static_cast<int>(num(tree, base + "/channels", 2));
         const bool silencedBySolo = id != 0 && r.soloActive && !audible.count(id);
         s.gain = flag(tree, base + "/mute") || silencedBySolo ? 0.0f : dbToLinear(num(tree, base + "/volume_db", 0));
+        s.unityGain = flag(tree, base + "/mute") ? 0.0f : 1.0f;
         s.pan = static_cast<float>(num(tree, base + "/pan", 0));
         s.lowcut = flag(tree, base + "/lowcut/enabled");
         s.lowcutHz = num(tree, base + "/lowcut/freq_hz", 80);
@@ -318,6 +319,12 @@ BuildResult buildPlan(const ParamTree& tree, const PortTable& ports, std::uint64
             s.samplerBank = resources.sampler ? bank : -1;
             state = bank >= 0 ? "ok" : "disconnected";
             s.inputDisconnected = bank < 0;
+        } else if (kind == "player") {
+            const auto src = str(tree, base + "/input/source");
+            const int pn = src.size() == 1 && src[0] >= '1' && src[0] <= '4' ? src[0] - '1' : -1;
+            s.player = pn >= 0 && resources.players[static_cast<std::size_t>(pn)] ? pn : -1;
+            state = s.player >= 0 ? "ok" : "disconnected";
+            s.inputDisconnected = s.player < 0;
         } else if (kind != "none" && !kind.empty()) {
             state = "disconnected";
             s.inputDisconnected = true;
@@ -333,6 +340,20 @@ BuildResult buildPlan(const ParamTree& tree, const PortTable& ports, std::uint64
         plan->tracks.push_back(std::move(s));
     }
     plan->master = strip("/master", 0);
+    plan->ignoreFaders = flag(tree, "/recorder/ignore_faders");
+    {
+        std::set<int> fed; // strips that other strips' outputs or sends reach (0 = master)
+        auto mark = [&](const Destination& d) {
+            if (d.kind == Destination::Kind::Master) fed.insert(0);
+            else if (d.kind == Destination::Kind::Track) fed.insert(d.index);
+        };
+        for (const auto& t : plan->tracks) {
+            for (const auto& d : t.outputs) mark(d);
+            for (const auto& sd : t.sends) mark(sd.dest);
+        }
+        for (auto& t : plan->tracks) t.receives = fed.count(t.id) > 0;
+        plan->master.receives = fed.count(0) > 0;
+    }
 
     if (auto id = deviceOf(str(tree, "/cue/target")); !id.empty()) {
         plan->cueBus = bus(id);
@@ -371,6 +392,7 @@ BuildResult buildPlan(const ParamTree& tree, const PortTable& ports, std::uint64
             }
     }
     plan->sampler = resources.sampler;
+    plan->players = resources.players;
 
     for (const auto& in : plan->inputs)
         plan->inputScratch.emplace_back(static_cast<std::size_t>(kMaxBlockFrames * in->channels), 0.0f);

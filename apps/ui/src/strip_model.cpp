@@ -144,6 +144,7 @@ QString StripModel::inputText(int row) const {
     }
     if (kind == QLatin1String("sampler"))
         return source.empty() ? QStringLiteral("サンプラー") : QStringLiteral("サンプラー B%1").arg(QString::fromStdString(source));
+    if (kind == QLatin1String("player")) return QStringLiteral("BGM プレーヤー %1").arg(QString::fromStdString(source));
     return QStringLiteral("入力なし");
 }
 
@@ -411,6 +412,14 @@ QVariantList StripModel::inputChoices(int row) const {
     entry(QStringLiteral("サンプラー（全バンク）"), QString(), QStringLiteral("sampler"), QString(), 1);
     for (int b = 1; b <= kSamplerBanks; ++b)
         entry(QStringLiteral("サンプラー バンク %1").arg(b), QString(), QStringLiteral("sampler"), QString::number(b), 1);
+
+    header(QStringLiteral("BGM プレーヤー"));
+    for (int p = 1; p <= 4; ++p) {
+        const std::string base = "/player/" + std::to_string(p);
+        const auto title = tree.getAs<std::string>(base + "/title").value_or("");
+        entry(QStringLiteral("プレーヤー %1").arg(p), title.empty() ? QStringLiteral("サーバや PC の曲を順に流す") : QString::fromStdString(title),
+              QStringLiteral("player"), QString::number(p), 1);
+    }
     return out;
 }
 

@@ -7,6 +7,8 @@
 #include "device_manager.hpp"
 #include "engine.hpp"
 #include "fx_manager.hpp"
+#include "media_server.hpp"
+#include "player.hpp"
 #include "plan_builder.hpp"
 #include "recorder.hpp"
 #include "sampler.hpp"
@@ -107,6 +109,17 @@ private:
     proto::Result libraryList(control::CallContext& ctx) const;
     proto::Result folderCheck(control::CallContext& ctx) const;
 
+    // media server link and BGM players (controller_media.cpp)
+    void startMedia();
+    void registerMediaMethods();
+    void mediaDelta(const std::string& path);
+    void applyMediaSettings();
+    void applyPlayerSetting(int player, const std::string& leaf);
+    void publishMedia();
+    void scheduleMediaPublish();
+    proto::Result mediaRelay(control::CallContext& ctx, const std::string& kind);
+    proto::Result playerMethod(control::CallContext& ctx, int player, const std::string& name);
+
     asio::io_context& io_;
     control::ControlServer& server_;
     DeviceManager& devices_;
@@ -148,11 +161,25 @@ private:
         std::string file;
         std::uint64_t serial = 0;
         std::shared_ptr<const SampleData> sample;
+        bool waiting = false; // a server file waits for the media client
     };
     std::array<PadState, kSamplerPadCount> pads_;
     std::uint64_t loadSerial_ = 0;
     std::array<std::uint64_t, 2> lastPlaying_{};
     std::unique_ptr<SampleLoader> loader_;
+
+    std::unique_ptr<MediaServerLink> link_;
+    PlayerOutputs playerOutputs_;
+    std::array<std::unique_ptr<Player>, kPlayers> players_; // after link_: destroyed first
+    bool mediaPublishPending_ = false;
+    MediaServerLink::State lastLinkState_ = MediaServerLink::State::Off;
+    // thumbnails already fetched (link worker thread only): location -> base64, about 8 MB
+    struct ThumbCache {
+        std::map<std::string, std::string> entries;
+        std::vector<std::string> order;
+        std::size_t bytes = 0;
+    };
+    std::shared_ptr<ThumbCache> thumbs_ = std::make_shared<ThumbCache>();
     FxManager fx_;
 };
 

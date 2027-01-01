@@ -38,8 +38,8 @@
 | `/cue/volume_db` | float | rw | P S | -144 〜 12 | `0` | キュー音量 dB |
 | `/track/#/position` | int | ro | P | 1 〜 64 | `1` | 画面上の並び順（1 始まり、連番） |
 | `/track/#/channels` | int | rw | P | 1 / 2 | `2` | 1 = モノ、2 = ステレオ |
-| `/track/#/input/kind` | string | rw | P | none / device / process / lan / sampler | `"none"` | 入力の種類 |
-| `/track/#/input/source` | string | rw | P |  | `""` | 入力元（デバイス ID、実行ファイル名（大文字小文字は区別しない）、LAN は <相手の id>/<n>。sampler は "" = 全バンク、"1"〜"8" = そのバンクだけ） |
+| `/track/#/input/kind` | string | rw | P | none / device / process / lan / sampler / player | `"none"` | 入力の種類 |
+| `/track/#/input/source` | string | rw | P |  | `""` | 入力元（デバイス ID、実行ファイル名（大文字小文字は区別しない）、LAN は <相手の id>/<n>。sampler は "" = 全バンク、"1"〜"8" = そのバンクだけ。player は "1"〜"4"） |
 | `/track/#/input/channel` | int | rw | P | 1 〜 64 | `1` | デバイスの何チャンネル目から使うか |
 | `/track/#/input/state` | string | ro |  | none / ok / disconnected | `"none"` | 入力の接続状態 |
 | `/track/#/input/lan_buffer_ms` | float | rw | P | 0 〜 200 | `0` | LAN 入力の受信バッファ目標 ms（0 = 自動） |
@@ -118,16 +118,17 @@
 | `/recorder/format` | string | rw | P | wav / flac | `"wav"` | 形式（48kHz / 24bit。WAV は 4GB を超えると RF64） |
 | `/recorder/directory` | string | local | P |  | `""` | 保存先フォルダー（エンジンの PC の絶対パス。別ドライブも可。"" = ミュージック\Desktop Capture）。リモコンからは変えられない |
 | `/recorder/folder_name` | string | rw | P |  | `"%Y-%m-%d_%H-%M-%S"` | テイクのフォルダー名パターン（strftime 形式） |
+| `/recorder/ignore_faders` | bool | rw | P |  | `false` | 録画の音声とトラック別録音を、フェーダーをすべて 0 dB とした別のミックスで作る（ミュート・パン・センドは反映。他のトラックから音を受けるトラックとマスターの VST3 はそのミックスでは通らない） |
 | `/recorder/with_capture` | bool | rw | P |  | `true` | 録画（/capture）の開始・停止に合わせて録音も開始・停止する |
 | `/sampler/active_bank` | int | rw | P | 1 〜 8 | `1` | 表示・ホットキー・MIDI の対象バンク |
 | `/sampler/library/folder` | string | local | P |  | `""` | ライブラリのフォルダー（エンジンの PC の絶対パス。"" = なし）。リモコンからは変えられない |
 | `/sampler/bank/#/name` | string | rw | P |  | `""` | バンク名 |
-| `/sampler/bank/#/pad/#/file` | string | rw | P |  | `""` | 音声ファイルのパス（WAV / FLAC / MP3 / Ogg Vorbis。"" = 空） |
+| `/sampler/bank/#/pad/#/file` | string | rw | P |  | `""` | 音声ファイルのパスか server:<root>/<path>（WAV / FLAC / MP3 / Ogg Vorbis、サーバは 64 MB まで。"" = 空） |
 | `/sampler/bank/#/pad/#/name` | string | rw | P |  | `""` | パッドの表示名（"" = ファイル名） |
 | `/sampler/bank/#/pad/#/color` | string | rw | P |  | `""` | パッドの色（#rrggbb、"" = 既定） |
 | `/sampler/bank/#/pad/#/mode` | string | rw | P | oneshot / toggle / hold / loop | `"oneshot"` | oneshot = 最後まで再生（押し直すと頭から）、toggle = 押すたびに再生・停止、hold = 押している間だけ、loop = 押すたびにループ再生・停止 |
 | `/sampler/bank/#/pad/#/volume_db` | float | rw | P | -144 〜 12 | `0` | パッドの音量 dB |
-| `/sampler/bank/#/pad/#/state` | string | ro |  | empty / loading / ready / error | `"empty"` | ファイルの読み込み状態 |
+| `/sampler/bank/#/pad/#/state` | string | ro |  | empty / loading / ready / error / waiting | `"empty"` | ファイルの読み込み状態（waiting = サーバのファイルでメディアクライアントが使えるのを待っている） |
 | `/sampler/bank/#/pad/#/error` | string | ro |  |  | `""` | 読み込みエラーの内容 |
 | `/sampler/bank/#/pad/#/duration_ms` | int | ro |  | 0 〜 9.22337e+18 | `0` | 音声の長さ ms |
 | `/sampler/bank/#/pad/#/playing` | bool | ro |  |  | `false` | 再生中 |
@@ -180,7 +181,7 @@
 | `/video/source/#/camera/width` | int | rw | P | 0 〜 7680 | `0` | 取り込み解像度の幅（0 = 自動：1920×1080 以下で最大のもの） |
 | `/video/source/#/camera/height` | int | rw | P | 0 〜 4320 | `0` | 取り込み解像度の高さ（0 = 自動） |
 | `/video/source/#/camera/fps` | int | rw | P | 0 〜 240 | `0` | 取り込みフレームレート（0 = 自動：60 以下で最大） |
-| `/video/source/#/file` | string | rw | P |  | `""` | ファイルのパス（image / media） |
+| `/video/source/#/file` | string | rw | P |  | `""` | ファイルのパスか server:<root>/<path>（image / media。サーバの動画は 256 MB までメモリに丸ごと読んでループ、それより大きいものは少しずつ読む） |
 | `/video/source/#/media/loop` | bool | rw | P |  | `true` | 動画を繰り返す |
 | `/video/source/#/text/content` | string | rw | P |  | `""` | 表示する文字（改行可） |
 | `/video/source/#/text/font` | string | rw | P |  | `"Yu Gothic UI"` | フォント名 |
@@ -239,6 +240,25 @@
 | `/lan/peers/#/manual` | bool | ro |  |  | `false` | 手動で追加した相手（mDNS で見つからない場合） |
 | `/lan/peers/#/stream/#/name` | string | ro |  |  | `""` | 相手の LAN 送信ストリームの表示名（接続中だけ） |
 | `/lan/peers/#/stream/#/active` | bool | ro |  |  | `false` | 相手のストリームに何かが出力している |
+| `/media_server/enabled` | bool | local | P |  | `false` | メディアクライアント（同じ PC）の連携APIを使う |
+| `/media_server/port` | int | local | P | 1024 〜 65535 | `47880` | 連携APIのポート（クライアントの「オプション」→「連携」と同じ値） |
+| `/media_server/memory_limit_mb` | int | local | P | 64 〜 8192 | `1024` | サーバの素材に使うメモリの上限 MB |
+| `/media_server/state` | string | ro |  | off / unreachable / signed_out / ok / error | `"off"` | 連携の状態（unreachable = クライアントが動いていない・連携がオフ、signed_out = ログインしていない） |
+| `/media_server/user` | string | ro |  |  | `""` | クライアントでログインしているユーザー |
+| `/media_server/server` | string | ro |  |  | `""` | クライアントがつないでいるサーバ |
+| `/media_server/error` | string | ro |  |  | `""` | 直前のエラー内容 |
+| `/media_server/memory_used_mb` | int | ro |  | 0 〜 9.22337e+18 | `0` | サーバの素材に使っているメモリ MB |
+| `/player/#/queue` | string | rw | P |  | `""` | 曲のリスト（JSON の配列。要素は {"location", "title", "artist", "duration_ms"}、location はファイルのパスか server:<root>/<path>。最大 1000 曲） |
+| `/player/#/repeat` | string | rw | P | off / one / all | `"off"` | リピート（なし / 1 曲 / 全曲） |
+| `/player/#/shuffle` | bool | rw | P |  | `false` | シャッフル |
+| `/player/#/state` | string | ro |  | stopped / buffering / playing / paused / waiting / error | `"stopped"` | 再生の状態（waiting = メディアクライアントが使えるようになるのを待っている） |
+| `/player/#/index` | int | ro |  | 0 〜 1000 | `0` | 再生中の曲（キューの何番目か、0 = なし） |
+| `/player/#/position_ms` | int | ro |  | 0 〜 9.22337e+18 | `0` | 再生位置 ms |
+| `/player/#/duration_ms` | int | ro |  | 0 〜 9.22337e+18 | `0` | 曲の長さ ms（0 = 不明） |
+| `/player/#/title` | string | ro |  |  | `""` | 曲名 |
+| `/player/#/artist` | string | ro |  |  | `""` | アーティスト |
+| `/player/#/error` | string | ro |  |  | `""` | 直前のエラー内容 |
+| `/player/#/underruns` | int | ro |  | 0 〜 9.22337e+18 | `0` | 読み込みが間に合わず無音になった回数 |
 | `/plugins/extra_dirs` | string | rw |  |  | `""` | 標準以外の VST3 フォルダー（; 区切り） |
 | `/plugins/scan/state` | string | ro |  | idle / scanning | `"idle"` | プラグインのスキャン状態 |
 | `/plugins/scan/progress` | float | ro |  | 0 〜 1 | `0` | スキャンの進み具合 |
@@ -259,9 +279,9 @@
 | `/remote/paired/#/online` | bool | ro |  |  | `false` | 今つながっている |
 | `/control/binding/#/trigger` | string | rw |  |  | `""` | きっかけ。key:<修飾+キー>（例 key:ctrl+shift+f9）、midi:note/<ch>/<n>・midi:cc/<ch>/<n>・midi:pc/<ch>/<n>・midi:pb/<ch>（ch 1〜16、n 0〜127）。"" = 未設定 |
 | `/control/binding/#/device` | string | rw |  |  | `""` | MIDI 機器名（/control/midi/device/#/name。"" = どの機器でも） |
-| `/control/binding/#/action` | string | rw |  | none / record_toggle / record_start / record_stop / recorder_toggle / pad / pad_stop / take / toggle / set / step / param / snapshot | `"none"` | 動作（protocol.md 5.9） |
-| `/control/binding/#/target` | string | rw |  |  | `""` | 動作の対象。pad は <パッド> か <バンク>/<パッド>、pad_stop は ""（全バンク）か <バンク>、take は <ミックス>、snapshot は <スナップショット>、toggle・set・step・param はパラメーターのパス |
-| `/control/binding/#/value` | string | rw |  |  | `""` | set の値、step の増減（例 -1.5） |
+| `/control/binding/#/action` | string | rw |  | none / record_toggle / record_start / record_stop / recorder_toggle / pad / pad_stop / take / toggle / set / step / param / snapshot / player | `"none"` | 動作（protocol.md 5.9） |
+| `/control/binding/#/target` | string | rw |  |  | `""` | 動作の対象。pad は <パッド> か <バンク>/<パッド>、pad_stop は ""（全バンク）か <バンク>、take は <ミックス>、snapshot は <スナップショット>、player は <プレーヤー 1〜4>、toggle・set・step・param はパラメーターのパス |
+| `/control/binding/#/value` | string | rw |  |  | `""` | set の値、step の増減（例 -1.5）、player の操作（toggle / play / pause / stop / next / prev） |
 | `/control/binding/#/enabled` | bool | rw |  |  | `true` | 有効 |
 | `/control/binding/#/state` | string | ro |  | ok / off / invalid / conflict / unsupported | `"off"` | ok = 使える、off = 無効か未設定、invalid = きっかけ・対象・値が正しくない、conflict = 他のアプリが同じホットキーを使用中、unsupported = この PC では使えない |
 | `/control/binding/#/error` | string | ro |  |  | `""` | invalid などの理由 |
@@ -326,9 +346,25 @@
 | `/plugins/scan` | rescan:bool? | nil | P3 | VST3 プラグインを探す（rescan = 前回の結果を使わずに全部） |
 | `/devices/refresh` | なし | nil | P2 | デバイス・プロセス一覧の更新 |
 | `/video/output/report` | output:string, state:string, detail:string? | nil | P3 | capd が出力（vcam / monitor）の状態をエンジンに知らせる（role = サービスの接続だけ） |
+| `/media_server/roots` | なし | string（JSON） | P5 | 保管場所の一覧（[{root, label}]） |
+| `/media_server/list` | root:string, path:string?, offset:int?, count:int? | string（JSON） | P5 | フォルダーの中身（{root, path, total, offset, items:[{name, folder, root, path, location?, size?, title?, artist?, album?, duration_ms?, width?, height?, thumb?}]}、1 回 200 件まで） |
+| `/media_server/search` | q:string, root:string?, limit:int? | string（JSON） | P5 | 名前とタグで探す（items は list と同じ形、最大 200 件） |
+| `/media_server/music` | group:string, key:string?, artist:string? | string（JSON） | P5 | 音楽のアーティスト・アルバム表示（クライアントの /library/music の返事を中継） |
+| `/media_server/thumb` | root:string, path:string | string（base64） | P5 | サムネイル（256px、1 枚 200 KB まで） |
+| `/media_server/check` | なし | nil | P5 | 連携の状態を今調べる |
+| `/player/#/play` | index:int? | nil | P5 | 再生（index はキューの何番目から。なし = 続きから） |
+| `/player/#/pause` | なし | nil | P5 | 一時停止 |
+| `/player/#/stop` | なし | nil | P5 | 停止 |
+| `/player/#/next` | なし | nil | P5 | 次の曲 |
+| `/player/#/prev` | なし | nil | P5 | 前の曲 |
+| `/player/#/seek` | ms:int | nil | P5 | 曲の中の位置へ移る |
+| `/player/#/enqueue` | items:string, at:int? | nil | P5 | キューに足す（items は queue と同じ JSON の配列か、location 1 つ。at は何番目の前か、なし = 最後） |
+| `/player/#/remove` | index:int | nil | P5 | キューから 1 曲消す |
+| `/player/#/clear` | なし | nil | P5 | キューを空にする（停止する） |
 | `/remote/pairing/start` | なし | string（6桁コード） | P3 | ペアリング受付開始（2 分、1 台つながるまで） |
 | `/remote/pairing/stop` | なし | nil | P3 | ペアリング受付終了 |
 | `/remote/unpair` | id:string | nil | P3 | ペアリングを取り消す（つながっていれば切断） |
+| `/remote/unpair_offline` | なし | int（取り消した数） | P5 | 今つながっていないリモコンのペアリングをまとめて取り消す |
 | `/lan/subscribe` | stream:string, port:int | int（購読番号） | P3 | ストリームを受け取る。送り先は接続元の IP の port。接続が切れると自動で解除 |
 | `/lan/unsubscribe` | id:int | nil | P3 | 購読をやめる |
 | `/lan/peers/pair` | id:string, code:string | nil | P3 | 相手の PC に表示された 6 桁コードでペアリングする |

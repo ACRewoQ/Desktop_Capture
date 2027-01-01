@@ -113,6 +113,8 @@ Window {
         }
     }
 
+    PlayerSheet { id: playerSheet; objectName: "playerSheet" }
+    ServerSheet { id: serverSheet; objectName: "serverSheet" } // over the player sheet, under the text sheet (search)
     NumberSheet { id: numberSheet; objectName: "numberSheet" }
     ChoiceSheet { id: choiceSheet; objectName: "choiceSheet" }
     TextSheet { id: textSheet; objectName: "textSheet" }
@@ -124,6 +126,8 @@ Window {
         Sheets.choice = choiceSheet
         Sheets.text = textSheet
         Sheets.color = colorSheet
+        Sheets.server = serverSheet
+        Sheets.player = playerSheet
         Sheets.toast = toast
         if (startPage) showPage(startPage)
         if (startDemo) demoTimer.start()
@@ -144,6 +148,10 @@ Window {
             textSheet.open("トラックの名前", "Mic", null)
         else if (name === "color")
             colorSheet.open({ title: "文字色", value: 0xffffd54f, alpha: true }, null)
+        else if (name === "player")
+            playerSheet.open(1)
+        else if (name === "server")
+            serverSheet.open({ title: "サーバから選ぶ", roots: ["music", "video", "photo"], exts: Media.songExts.concat(Media.imageExts), many: true }, null)
         else if (currentItem && currentItem.openDemo)
             currentItem.openDemo(name)
     }

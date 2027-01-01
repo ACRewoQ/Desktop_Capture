@@ -130,6 +130,14 @@ bool LanStore::removePaired(const std::string& id) {
     return true;
 }
 
+int LanStore::removePairedIf(const std::function<bool(const PairedClient&)>& which) {
+    const auto before = paired_.size();
+    paired_.erase(std::remove_if(paired_.begin(), paired_.end(), which), paired_.end());
+    const int removed = static_cast<int>(before - paired_.size());
+    if (removed > 0) save();
+    return removed;
+}
+
 void LanStore::setPeerToken(const std::string& peerId, const std::string& token) {
     peerTokens_[peerId] = token;
     save();

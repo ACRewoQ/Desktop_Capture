@@ -94,7 +94,20 @@ Item {
                 topPadding: 6
                 color: Theme.subText
                 font.pixelSize: 13
-                text: "ペアリング済み（リモコン " + remoteClients.value + " 台が接続中）"
+                text: "ペアリング済み " + paired.count + " 件（リモコン " + remoteClients.value + " 台が接続中）"
+            }
+            MenuButton {
+                objectName: "unpairOffline"
+                visible: paired.count > 1
+                width: 320
+                height: Theme.touch
+                fontSize: 14
+                label: "未接続のリモコンをまとめて取り消す"
+                onTapped: page.confirm("今つながっていないリモコンのペアリングをすべて取り消しますか",
+                                       "別の PC の登録は残ります。もう一度使うリモコンはペアリングし直します",
+                                       () => params.call("/remote/unpair_offline", {}, (ok, v) => {
+                                           if (ok) Sheets.toast.show(v + " 件取り消しました")
+                                       }))
             }
             Repeater {
                 model: paired

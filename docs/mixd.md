@@ -110,6 +110,7 @@ Windows のデバイス変更通知は続けて届く（画面モードの切り
 - キュー：`cue` のトラックのフェーダー前（PFL）を `/cue/target` へ `/cue/volume_db` で送る。
 - メーターはフェーダー後・パン前。
 - 共有メモリ：`/capture/audio/#/source` のトラックとマスターを書く。`record/tap` が pre ならトラックのチャンネル数、post ならステレオ。
+- フェーダーを録音に反映しない（`/recorder/ignore_faders`）：録画用の共有メモリとトラック別録音を、すべてのフェーダーを 0 dB とした 2 つ目のミックスから取る（ミュート・パン・センドは反映、ソロは反映しない）。他のトラックから音を受けないトラックはフェーダー前の音をそのまま共有し、受けるトラックとマスターはそのミックス用のフィルターとエフェクトの複製（内蔵エフェクトはパラメーターを共有する 2 つ目のインスタンス）を通す。VST3 は複製できないので、受けるトラックとマスターの VST3 はそのミックスでは通らない。聞こえる音（出力デバイス・キュー・メーター）は今までどおりフェーダーに従う。
 
 ## エフェクトと VST3
 
@@ -146,6 +147,15 @@ docs/spec/protocol.md 5.4.3 のとおり。
 - ライブラリ（sample_library）：`/sampler/library/list` が `/sampler/library/folder` の中を 1 段ずつ読んで JSON で返す（制御スレッドでその都度読む。キャッシュはしない）。パスがライブラリの外に出る `dir` は断る。
 - 各バンクがステレオのバスに鳴り、`input/kind = sampler` のトラックが全バンクの和か 1 バンクを入力に足す（トラックのフィルター・録音・キューの前）。
 - `playing` はメーターと同じ約 30Hz で、変わったパッドだけ配る。
+
+## メディアサーバと BGM プレーヤー
+
+- 同じ PC のメディアクライアントの連携 API へは、`libs/mediaclient` の自前の HTTP/1.1（asio、127.0.0.1 だけ、要求ごとのタイムアウト、キャッシュなし）でつなぐ。Linux の ctest では偽サーバ（`FakeMediaServer`）で試せる。
+- `MediaServerLink`（media_server.*）：設定、直前の要求で分かった状態、画面の一覧要求を順に処理する作業スレッド 1 本。常時の問い合わせはせず、プレーヤーやパッドが待っている間だけ 10 秒〜5 分の間隔で調べ直す。`/media_server/list` などは作業スレッドで答える（`CallContext::defer`）。
+- `Player`（player.*）：4 台。各台に専用のデコードスレッドがあり、48 kHz ステレオに変換して約 10.9 秒のリング（`PlayerOutput`）に書く。音声スレッドはブロックごとに 1 回だけリングを読み（待たない）、`player` 入力のトラックへ加える。足りなければ無音で `underruns` を数える。再生開始・一時停止・停止・曲の移動は 5 ms でフェードする。
+- 再生位置は音声スレッドが読んだフレーム数と、曲ごとのリング上の開始位置から出すので、先読みしていても聞こえている曲と位置が出る。
+- サーバの曲は 256 KiB ずつ Range で読み、6 個まで覚える（`ServerSource`）。Ogg Vorbis だけは丸ごと（64 MB まで）。Windows の Media Foundation（m4a など）は自前の IMFByteStream で同じ読み方をする（`mf_decoder_win.cpp`、`libs/mediaclient/src/mf_byte_stream.cpp`）。
+- メモリの上限（`/media_server/memory_limit_mb`）は `MemoryBudget` でプロセスごとに数える。
 
 ## ホットキーと MIDI
 

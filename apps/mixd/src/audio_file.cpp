@@ -383,15 +383,17 @@ std::vector<float> resampleInterleaved(const std::vector<float>& in, int channel
 bool decodeAudioFile(const std::filesystem::path& p, DecodedAudio& out, std::string* error, double maxSeconds) {
     std::vector<std::uint8_t> data;
     if (!readWholeFile(p, data, error)) return false;
+    return decodeAudioBytes(data.data(), data.size(), out, error, maxSeconds);
+}
 
+bool decodeAudioBytes(const std::uint8_t* data, std::size_t size, DecodedAudio& out, std::string* error,
+                      double maxSeconds) {
     RawAudio raw;
     std::string err;
-    if (!decodeAudioMemory(data.data(), data.size(), raw, maxSeconds, &err)) {
+    if (!decodeAudioMemory(data, size, raw, maxSeconds, &err)) {
         if (error) *error = err;
         return false;
     }
-    data.clear();
-    data.shrink_to_fit();
 
     // to stereo
     std::vector<float> stereo;

@@ -30,6 +30,10 @@ public:
     virtual void reset() = 0;
 
     virtual int latencySamples() const { return 0; }
+
+    // A second instance that follows this one's parameters, for the fader-free recording mix
+    // (/recorder/ignore_faders). Null when the effect cannot have one (VST3): that mix skips it.
+    virtual std::shared_ptr<Effect> makeTwin() const { return nullptr; }
 };
 
 // One insert position. Bypass switches with a 10 ms crossfade; a fully bypassed effect is not
@@ -47,12 +51,21 @@ public:
 
     // Audio thread.
     void process(float* const* x, int channels, int frames);
+    // Audio thread: the same slot in the fader-free recording mix (its own effect state, the same
+    // parameters and bypass). Passes the audio through when the effect has no twin.
+    void processTwin(float* const* x, int channels, int frames);
 
 private:
+    struct Path {
+        float wet; // 0 = bypassed, 1 = active
+        std::array<std::array<float, kFxMaxFrames>, 2> dry{};
+    };
+    static void run(Effect& e, Path& path, float target, float* const* x, int channels, int frames);
+
     std::shared_ptr<Effect> effect_;
+    std::shared_ptr<Effect> twin_;
     std::atomic<bool> bypass_;
-    float wet_; // audio thread: 0 = bypassed, 1 = active
-    std::array<std::array<float, kFxMaxFrames>, 2> dry_{};
+    Path main_, twinPath_;
 };
 
 } // namespace dc::mixd

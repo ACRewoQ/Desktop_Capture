@@ -133,7 +133,8 @@ bool inProfile(const ParamSpec& spec) {
     if (spec.access == Access::ReadOnly) return false;
     if (endsWith(p, "/fx/#/editor")) return false; // a plugin window is not a setting
     static const char* const kPrefixes[] = {"/system/", "/cue/", "/track/", "/master/", "/capture/", "/recorder/",
-                                            "/sampler/", "/video/", "/lan/stream/"};
+                                            "/sampler/", "/video/", "/lan/stream/",
+                                            "/media_server/", "/player/"};
     for (const char* s : kPrefixes)
         if (startsWith(p, s)) return true;
     return false;

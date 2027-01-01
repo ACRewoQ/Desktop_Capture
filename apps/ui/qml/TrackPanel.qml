@@ -36,6 +36,10 @@ Sheet {
     Param { id: inputKind; path: root.trackId > 0 ? root.base + "/input/kind" : "" }
     Param { id: inputState; path: root.trackId > 0 ? root.base + "/input/state" : "" }
     Param { id: lanDelay; path: root.trackId > 0 ? root.base + "/input/lan_delay_ms" : "" }
+    Param { id: inputSource; path: root.trackId > 0 ? root.base + "/input/source" : "" }
+    readonly property string playerBase: inputKind.value === "player" ? "/player/" + inputSource.value : ""
+    Param { id: playerState; path: root.playerBase ? root.playerBase + "/state" : "" }
+    Param { id: playerTitle; path: root.playerBase ? root.playerBase + "/title" : "" }
 
     SettingSection { text: "入力"; topPadding: 0 }
     MenuButton {
@@ -55,6 +59,45 @@ Sheet {
         note: "今 " + Number(lanDelay.value).toFixed(0) + " ms。0 は自動"
         controlWidth: 160
         ParamNumber { path: root.trackId > 0 ? root.base + "/input/lan_buffer_ms" : ""; title: "受信バッファ"; unit: "ms"; decimals: 0 }
+    }
+
+    // a BGM player's controls right here, the queue in its own sheet
+    Column {
+        width: parent ? parent.width : 0
+        visible: root.playerBase !== ""
+        spacing: 6
+        Text {
+            width: parent.width
+            elide: Text.ElideRight
+            color: Theme.subText
+            font.pixelSize: 13
+            text: Media.playerStateText(playerState.value) + (playerTitle.value ? " · " + playerTitle.value : "")
+        }
+        Row {
+            spacing: 8
+            readonly property real w: (parent.width - 2 * 8) / 3
+            MenuButton {
+                objectName: "trackPlayerPlay"
+                width: parent.w; height: Theme.touch; fontSize: 15
+                label: playerState.value === "playing" || playerState.value === "buffering" ? "⏸ 一時停止" : "▶ 再生"
+                onTapped: params.call(root.playerBase + (playerState.value === "playing" || playerState.value === "buffering" ? "/pause" : "/play"))
+            }
+            MenuButton {
+                width: parent.w; height: Theme.touch; fontSize: 15
+                label: "次 ⏭"
+                onTapped: params.call(root.playerBase + "/next")
+            }
+            MenuButton {
+                objectName: "trackPlayerQueue"
+                width: parent.w; height: Theme.touch; fontSize: 15
+                label: "曲の一覧…"
+                onTapped: {
+                    const n = Number(inputSource.value)
+                    root.close()
+                    Sheets.player.open(n)
+                }
+            }
+        }
     }
 
     SettingSection { text: "出力先" }

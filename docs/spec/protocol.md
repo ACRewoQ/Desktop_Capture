@@ -82,7 +82,7 @@ float のパラメーターへ int を送ってもよく、エンジンは float
 | LAN 送信ストリーム（音声） | 8（`/lan/stream/1`〜`8`、出力先 `lan/1`〜`lan/8`） |
 | 購読 | 32（`/lan/sub/#`） |
 | 相手の PC の一覧 | 16（`/lan/peers/#`） |
-| ペアリング済みの相手 | 16（`/remote/paired/#`） |
+| ペアリング済みの相手 | 64（`/remote/paired/#`。超えると古い未接続のリモコンから消す） |
 | ホットキー・MIDI の割り当て | 128（`/control/binding/#`、固定 ID） |
 | MIDI 入力機器 | 16（`/control/midi/device/#`） |
 | プロファイルの一覧 | 64（`/profile/list/#`） |
@@ -238,6 +238,7 @@ S: Snapshot{rev=120, params={...全パラメーター...}}
 | `/video/output/report` | `output`:str（`vcam` / `monitor`）, `state`:str, `detail`:str? | nil | P3 | capd から映像出力の状態を知らせる（5.4.4）。role = サービス以外は `unauthorized` |
 | `/remote/pairing/start` / `stop` | なし | str（6 桁）/ nil | P3 | ペアリング受付（8 章） |
 | `/remote/unpair` | `id`:str | nil | P3 | ペアリングの取り消し。つながっていれば切断する |
+| `/remote/unpair_offline` | なし | int | P5 | 今つながっていないリモコン（role remote）のペアリングをまとめて取り消す。取り消した数を返す |
 | `/lan/subscribe` / `unsubscribe` | `stream`:str, `port`:int / `id`:int | int（購読番号）/ nil | P3 | ストリームの購読（10 章） |
 | `/lan/peers/pair` | `id`:str, `code`:str | nil | P3 | 相手の PC とペアリングする（8 章） |
 | `/lan/peers/forget` / `add` | `id`:str / `address`:str | nil | P3 | 相手の記録を消す / IP アドレスで手動追加 |
@@ -430,6 +431,7 @@ Set はフィールドごとに受け付け、組み合わせの誤りは拒否�
 | `step` | 数値のパラメーター | 増減（例 `-1`） | 値に足して範囲に収める | |
 | `param` | パラメーター（MIDI だけ） | | 5.9.4 | |
 | `snapshot` | `<スナップショット>` | | `/snapshot/recall`（5.10） | |
+| `player` | `<プレーヤー 1〜4>` | `toggle`・`play`・`pause`・`stop`・`next`・`prev` | `/player/<n>/<value>`（`toggle` は再生中なら `pause`、それ以外は `play`。5.12） | |
 
 - スナップショットの呼び出しは `snapshot` です。その番号のスナップショットがなければ `invalid` で、撮れば `ok` に戻ります。
 - シーン切替は `set` で `/video/mix/<n>/program_scene` に、サンプラーのバンク切替は `set` で `/sampler/active_bank` に、ミュートは `toggle` で `/track/<n>/mute` にします。UI はこれを「シーン切替」「バンク切替」「ミュート」として見せます。
@@ -519,6 +521,59 @@ CC は 0〜127、ピッチベンドは 0〜16383 を 0〜1 として扱います
 - `/snapshot/last` は最後に撮った・呼び出した番号で、呼び出したあとで値を動かしてもそのままです（UI が「今のスナップショット」の表示に使う）。消すと 0。
 - ホットキー・MIDI からは `action` = `snapshot`、`target` = 番号で呼び出します（5.9.2）。
 
+### 5.11 メディアサーバ（同じ PC のメディアクライアント）
+
+同じ PC のメディアクライアントの連携 API（`http://127.0.0.1:<port>/api/v1`、仕様はメディアクライアント側の docs/local-api.md）から、サーバのフォルダーとファイルを使います。BGM プレーヤー（5.12）、サンプラーのパッド、映像の画像・動画ソースのファイル欄に、パスの代わりに **`server:<root>/<path>`**（`root` は `music`・`video`・`photo`・`files`、`path` は `/` 区切りの相対パス）を書きます。URL ではなくこの形で持つので、ポートを変えてもプロファイルはそのまま使えます。
+
+| パス | 内容 |
+|---|---|
+| `/media_server/enabled`・`port` | 連携 API を使うか、そのポート（既定 47880）。エンジンの PC のクライアントだけが変えられる |
+| `/media_server/memory_limit_mb` | サーバのファイルに使うメモリの上限（既定 1024 MB、mixd と capd がそれぞれこの量まで） |
+| `/media_server/state` | `off`・`unreachable`（クライアントが動いていないか「連携」がオフ）・`signed_out`・`ok`・`error`。直前の要求の結果で、常時の問い合わせはしない |
+| `/media_server/user`・`server`・`error` | ログイン中のユーザー、つないでいるサーバ、直前のエラー |
+| `/media_server/memory_used_mb` | mixd が今使っている量 |
+
+- **ストレージには何も書きません**。ファイルは Range 要求で読んだ分だけメモリに持ちます（Media Foundation の http 読み込みは WinINet のキャッシュに書くので使わず、自前の IMFByteStream で読む）。パッドの音は 64 MB、画像は 64 MB まで丸ごと、動画は 256 MB までなら丸ごと読んでメモリからループし、それより大きいものは少しずつ読みます。上限を超える丸ごと読みは断ります（動画は少しずつ読みに切り替え）。
+- 状態は、設定を変えたとき、`/media_server/check`、画面の要求、待っているもの（プレーヤー・パッド）があるときだけ調べます。待っている間は 10 秒から 5 分まで間隔を延ばして調べ直し、使えるようになったら続きを読みます（パッドは `state` = `waiting`）。
+
+リモコンの一覧はエンジンが中継します（リモコンは同じ PC にないため）。答えはクライアントの返事を待ってから返ります（タイムアウトはクライアントへの要求ごとに数秒）。
+
+| メソッド | 引数 | 戻り値 |
+|---|---|---|
+| `/media_server/roots` | | `[{root, label}]` の JSON |
+| `/media_server/list` | `root`、`path`（省略 = 直下）、`offset`、`count`（最大 200） | `{root, path, total, offset, items}`。`items` は `{name, folder, root, path, location?, size?, modified?, thumb?, title?, artist?, album?, duration_ms?, width?, height?}` で、ほかのフィールドは中継しない |
+| `/media_server/search` | `q`、`root`（省略 = すべて）、`limit`（最大 200） | `{items}`（`list` と同じ形） |
+| `/media_server/music` | `group`（`artist`・`album`）、`key`、`artist` | クライアントの `/library/music` の返事そのまま |
+| `/media_server/thumb` | `root`、`path` | 256px のサムネイルの base64（200 KB まで。エンジンが約 8 MB まで覚える） |
+| `/media_server/check` | | 状態を今調べる |
+
+連携がオフなら `conflict`、クライアントが見つからない・ログインしていないときも `conflict`（`message` に理由）、ないファイル・フォルダーは `not_found`、見る権限がないときは `unauthorized` です。
+
+### 5.12 BGM プレーヤー
+
+曲のキューを順に流すプレーヤーが 4 台あります（`/player/1`〜`4`）。トラックの入力を `kind` = `player`・`source` = `"1"`〜`"4"` にすると、そのプレーヤーの音（48 kHz ステレオ）がトラックに入ります。1 台を複数のトラックで使えます。音量・エフェクト・出力先はトラックで決めます。
+
+| パス | 内容 |
+|---|---|
+| `queue` | 曲の一覧。`[{"location": "...", "title"?, "artist"?, "duration_ms"?}]` の JSON（最大 1000 曲）。`location` はエンジンの PC のパスか `server:<root>/<path>`。プロファイルに入る |
+| `repeat` / `shuffle` | `off`・`one`・`all` / シャッフル |
+| `state` | `stopped`・`buffering`・`playing`・`paused`・`waiting`（メディアクライアント待ち）・`error`（エンジンが書く） |
+| `index`・`position_ms`・`duration_ms`・`title`・`artist` | 今聞こえている曲（`index` はキューの 1 から、0 = なし）。位置は約 0.5 秒ごと |
+| `error`・`underruns` | 直前のエラー、読み込みが間に合わず無音になった回数 |
+
+| メソッド | 引数 | 動作 |
+|---|---|---|
+| `/player/#/play` | `index`（省略可） | その曲から再生。省略すると一時停止からの続き、止まっていれば今の曲か最初から |
+| `/player/#/pause`・`stop`・`next`・`prev` | | 一時停止・停止・次の曲・前の曲（3 秒より後なら曲の頭） |
+| `/player/#/seek` | `ms` | 曲の中の位置へ |
+| `/player/#/enqueue` | `items`（`queue` と同じ形の JSON 配列か、`location` 1 つ）、`at`（何曲目の前か、省略 = 最後） | キューに足す（`queue` を書き換えるので全画面に届く） |
+| `/player/#/remove` | `index` | 1 曲消す。聞いている曲なら止まる |
+| `/player/#/clear` | | 止めてキューを空にする |
+
+- 曲は専用のスレッドで 48 kHz に変換して約 10 秒先まで読みます。3 秒たまったら鳴らし始め、曲の切れ目は空けずにつなぎます。読めない曲は飛ばします（全部読めなければ `error`）。
+- WAV・FLAC・MP3 はどこでも、Ogg Vorbis は丸ごと読んで（64 MB まで）、Windows ではそれ以外（AAC・M4A・ALAC・WMA など）を Media Foundation で読みます。
+- サーバの曲でクライアントが使えなくなると `waiting` になり、使えるようになったらその位置から続けます。
+
 ## 6. エラーコード
 
 | 番号 | 名前 | 意味 |
@@ -572,6 +627,7 @@ CC は 0〜127、ピッチベンドは 0〜16383 を 0〜1 として扱います
 3. コードが合えば、エンジンはトークン（128 ビットの乱数を 16 進 32 文字）を作って `Welcome.token` で返し、`client_id`・名前・role と一緒に保存して `/remote/paired/#` に載せます。つなぐ側はトークンを保存し、以後は `Hello.token` で接続します。
 4. コードが違うと `unauthorized` で切断します。5 回間違えると受付を終わります。
 5. `/remote/unpair` で取り消すと、そのトークンは使えなくなり、つながっていれば切断します。つなぐ側の相手一覧では `refused` になります。
+6. リモコンが別の `client_id` でペアリングし直したとき（設定が消えた、別のユーザーで動かした）、同じ名前で今つながっていない古いリモコンの登録は自動で消えます。登録が 64 を超えたら、古い未接続のリモコンから消します。
 
 ローカル UI と capd はループバック接続なのでペアリング不要です。制御の TCP は暗号化しません（個人用の LAN での利用が前提）。
 

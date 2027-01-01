@@ -32,8 +32,17 @@ if(DC_WITH_JUCE)
     include(DcJuce)
 endif()
 
-configure_file(cmake/version.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/dc/version.hpp" @ONLY)
+# The version header names the commit of the build (cmake/GenerateVersion.cmake), refreshed at every build.
+set(DC_VERSION_ARGS -DSRC=${PROJECT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/generated/dc/version.hpp
+    -DVERSION=${PROJECT_VERSION} -DMAJOR=${PROJECT_VERSION_MAJOR} -DMINOR=${PROJECT_VERSION_MINOR}
+    -DPATCH=${PROJECT_VERSION_PATCH})
+execute_process(COMMAND ${CMAKE_COMMAND} ${DC_VERSION_ARGS} -P ${PROJECT_SOURCE_DIR}/cmake/GenerateVersion.cmake)
+add_custom_target(dc_version_header
+    COMMAND ${CMAKE_COMMAND} ${DC_VERSION_ARGS} -P ${PROJECT_SOURCE_DIR}/cmake/GenerateVersion.cmake
+    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/generated/dc/version.hpp
+    COMMENT "version header")
 add_library(dc_version INTERFACE)
+add_dependencies(dc_version dc_version_header)
 target_include_directories(dc_version INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 add_subdirectory(libs/protocol)
@@ -41,6 +50,7 @@ add_subdirectory(libs/control)
 add_subdirectory(libs/shmaudio)
 add_subdirectory(libs/clocksync)
 add_subdirectory(libs/lanmedia)
+add_subdirectory(libs/mediaclient)
 if(WIN32)
     add_subdirectory(libs/mfvideo)
 endif()

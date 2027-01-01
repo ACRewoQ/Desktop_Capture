@@ -1,7 +1,12 @@
 #pragma once
 
+// Generated at build time by cmake/GenerateVersion.cmake (the commit the build came from), so the
+// apps can say which build they are: "0.1.0 (2026-12-31 2c5ac81)".
 namespace dc {
-inline constexpr const char* kVersionString = "@PROJECT_VERSION@";
+inline constexpr const char* kVersionNumber = "@DC_VERSION_NUMBER@";
+inline constexpr const char* kVersionString = "@DC_VERSION_NUMBER@ (@DC_COMMIT_DATE@ @DC_COMMIT@)";
+inline constexpr const char* kVersionCommit = "@DC_COMMIT@"; // short hash, "+" when the tree had changes
+inline constexpr const char* kVersionDate = "@DC_COMMIT_DATE@"; // date of the commit, YYYY-MM-DD
 inline constexpr int kVersionMajor = @PROJECT_VERSION_MAJOR@;
 inline constexpr int kVersionMinor = @PROJECT_VERSION_MINOR@;
 inline constexpr int kVersionPatch = @PROJECT_VERSION_PATCH@;
