@@ -14,9 +14,7 @@ Outcome fromTransport(const std::string& error) {
     Outcome o;
     if (error == "cancelled") o.kind = Outcome::Kind::Cancelled;
     else if (error == "refused" || error.rfind("connect", 0) == 0) o.kind = Outcome::Kind::Unreachable;
-    else o.kind = Outcome::Kind::Error;
-    // a connect timeout means nobody listens either
-    if (error == "timeout") o.kind = Outcome::Kind::Error;
+    else o.kind = Outcome::Kind::Error; // includes "timeout": no answer after connecting
     o.message = error;
     return o;
 }

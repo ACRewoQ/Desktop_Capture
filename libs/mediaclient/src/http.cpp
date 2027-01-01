@@ -41,7 +41,13 @@ public:
             result = ec;
             done = true;
         });
-        if (!wait(done, o_.connectTimeout, error)) return false;
+        if (!wait(done, o_.connectTimeout, error)) {
+            // Nobody answering in time is the same as nobody listening. Windows retries a refused
+            // connect to 127.0.0.1 for about 2 s before it reports it, so this is the usual way a
+            // closed port shows up there.
+            if (error && *error == "timeout") *error = "connect: timeout";
+            return false;
+        }
         if (result) {
             if (error) *error = result == asio::error::connection_refused ? "refused" : "connect: " + result.message();
             return false;
