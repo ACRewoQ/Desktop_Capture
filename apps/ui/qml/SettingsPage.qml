@@ -221,7 +221,7 @@ Item {
                         height: Theme.touch
                         fontSize: 14
                         label: "プレーヤー " + (index + 1) + "…"
-                        onTapped: Sheets.player.open(index + 1)
+                        onTapped: Media.openPlayer(index + 1)
                     }
                 }
             }
