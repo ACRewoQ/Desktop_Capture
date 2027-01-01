@@ -61,7 +61,7 @@ Sheet {
         ParamNumber { path: root.trackId > 0 ? root.base + "/input/lan_buffer_ms" : ""; title: "受信バッファ"; unit: "ms"; decimals: 0 }
     }
 
-    // a BGM player's controls right here, the queue in its own sheet
+    // a BGM player's controls right here, the rest on the BGM page
     Column {
         width: parent ? parent.width : 0
         visible: root.playerBase !== ""
@@ -90,11 +90,11 @@ Sheet {
             MenuButton {
                 objectName: "trackPlayerQueue"
                 width: parent.w; height: Theme.touch; fontSize: 15
-                label: "曲の一覧…"
+                label: "BGM 画面へ…"
                 onTapped: {
                     const n = Number(inputSource.value)
                     root.close()
-                    Sheets.player.open(n)
+                    Media.openPlayer(n)
                 }
             }
         }

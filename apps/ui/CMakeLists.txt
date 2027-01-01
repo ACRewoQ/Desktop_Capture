@@ -141,7 +141,7 @@ set(DC_UI_QML
     PlainSwitch.qml
     Media.qml
     ServerSheet.qml
-    PlayerSheet.qml
+    PlayerPage.qml
 )
 list(TRANSFORM DC_UI_QML PREPEND qml/ OUTPUT_VARIABLE DC_UI_QML_FILES)
 # Served next to the module's qmldir (qrc:/DcUi/Main.qml), so that the Theme singleton resolves.

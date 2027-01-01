@@ -19,6 +19,7 @@ Window {
         { key: "mixer", label: "ミキサー", file: "MixerPage.qml", keep: true },
         { key: "video", label: "映像", file: "VideoPage.qml", keep: false },
         { key: "sampler", label: "サンプラー", file: "SamplerPage.qml", keep: false },
+        { key: "player", label: "BGM", file: "PlayerPage.qml", keep: false },
         { key: "capture", label: "録画", file: "CapturePage.qml", keep: false },
         { key: "lan", label: "LAN", file: "LanPage.qml", keep: false },
         { key: "control", label: "キー・MIDI", file: "ControlPage.qml", keep: false },
@@ -113,8 +114,7 @@ Window {
         }
     }
 
-    PlayerSheet { id: playerSheet; objectName: "playerSheet" }
-    ServerSheet { id: serverSheet; objectName: "serverSheet" } // over the player sheet, under the text sheet (search)
+    ServerSheet { id: serverSheet; objectName: "serverSheet" } // under the text sheet (search)
     NumberSheet { id: numberSheet; objectName: "numberSheet" }
     ChoiceSheet { id: choiceSheet; objectName: "choiceSheet" }
     TextSheet { id: textSheet; objectName: "textSheet" }
@@ -127,7 +127,6 @@ Window {
         Sheets.text = textSheet
         Sheets.color = colorSheet
         Sheets.server = serverSheet
-        Sheets.player = playerSheet
         Sheets.toast = toast
         if (startPage) showPage(startPage)
         if (startDemo) demoTimer.start()
@@ -148,14 +147,16 @@ Window {
             textSheet.open("トラックの名前", "Mic", null)
         else if (name === "color")
             colorSheet.open({ title: "文字色", value: 0xffffd54f, alpha: true }, null)
-        else if (name === "player")
-            playerSheet.open(1)
         else if (name === "server")
             serverSheet.open({ title: "サーバから選ぶ", roots: ["music", "video", "photo"], exts: Media.songExts.concat(Media.imageExts), many: true }, null)
         else if (currentItem && currentItem.openDemo)
             currentItem.openDemo(name)
     }
 
+    Connections {
+        target: Media
+        function onPageWanted(key) { window.showPage(key) }
+    }
     Connections {
         target: tracks
         function onFailed(message) { toast.show(message) }

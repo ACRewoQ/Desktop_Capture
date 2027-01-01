@@ -4,6 +4,14 @@ import QtQuick
 // Words for the media server link and the BGM players (protocol.md 5.11, 5.12), and which files each
 // place can use.
 QtObject {
+    // The player that the BGM page shows; openPlayer(n) shows that page on player n (Main.qml listens).
+    property int currentPlayer: 1
+    signal pageWanted(string key)
+    function openPlayer(n) {
+        if (n >= 1 && n <= 4) currentPlayer = n
+        pageWanted("player")
+    }
+
     readonly property var sampleExts: ["wav", "flac", "mp3", "ogg"]
     readonly property var songExts: ["wav", "flac", "mp3", "ogg", "m4a", "aac", "wma", "mp4"]
     readonly property var videoExts: ["mp4", "m4v", "mov", "mkv", "avi", "wmv", "webm", "ts", "mts", "m2ts"]
